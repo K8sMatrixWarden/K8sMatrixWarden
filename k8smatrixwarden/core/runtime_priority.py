@@ -71,11 +71,31 @@ def _touch(rt: dict, c: dict) -> None:
     rt["last_seen"] = max(rt["last_seen"], c.get("timestamp") or "")
 
 
-def apply_runtime(issues: list, runtime: dict | None, base_risk: float | None = None) -> dict:
+def _as_of_now(c: dict, now: str) -> dict:
+    """The correlation with its age measured against NOW, not against when it was collected.
+
+    `correlate()` judges freshness at collection time, which is right for the stored record
+    but wrong for a view opened weeks later: a scan saved 20 days ago would keep calling its
+    events "recent" and its issue "Exploited live" forever. An unparseable timestamp keeps
+    the stored verdict rather than guessing.
+    """
+    from .correlation import RUNTIME_FRESHNESS_DAYS, _age_days
+    age = _age_days(c.get("timestamp") or "", now)
+    if age is None:
+        return c
+    return dict(c, age_days=round(age, 2),
+                freshness="historical" if age > RUNTIME_FRESHNESS_DAYS else "recent")
+
+
+def apply_runtime(issues: list, runtime: dict | None, base_risk: float | None = None,
+                  now: str | None = None) -> dict:
     """Issues with runtime evidence folded in, plus the runtime-adjusted cluster risk.
 
     Returns {"issues": [...], "risk": {...} | None}. Input issue dicts are copied, not mutated.
+    `now` (ISO time, default: the current time) is what "live" is measured against.
     """
+    import datetime as _dt
+    now = now or _dt.datetime.now(_dt.timezone.utc).isoformat()
     out = [dict(i) for i in issues or []]
     correlations = ((runtime or {}).get("correlation") or {}).get("correlations") or []
     if not correlations:
@@ -88,6 +108,7 @@ def apply_runtime(issues: list, runtime: dict | None, base_risk: float | None = 
 
     extra: dict = {}
     for c in correlations:
+        c = _as_of_now(c, now)
         tier = c.get("confidence") or c.get("correlation_level")
         if tier not in ("confirmed", "corroborated", "runtime-only"):
             continue

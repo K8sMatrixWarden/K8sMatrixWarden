@@ -814,7 +814,7 @@ _CV_CSS = """
 .st-step{display:flex;gap:1rem;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:1rem 1.1rem;margin-bottom:.8rem}
 .st-step.done{opacity:.8}.st-n{flex:0 0 2rem;height:2rem;border-radius:50%;background:var(--sunken);color:var(--accent);display:grid;place-items:center;font-weight:700}
 .st-step.done .st-n{background:rgba(26,127,55,.15);color:var(--low)}.st-b{flex:1}.st-b h3{margin:.1rem 0 .3rem;font-size:1rem}
-.st-a{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.7rem}.st-iss{display:flex;gap:.6rem;align-items:center;margin:.3rem 0;font-size:.86rem}.st-iss small{color:var(--muted)}
+.st-a{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.7rem}.st-iss{display:flex;gap:.6rem;align-items:center;width:100%;margin:.3rem 0;padding:.45rem .6rem;font:inherit;font-size:.86rem;text-align:left;color:inherit;background:var(--sunken);border:1px solid var(--bd);border-radius:10px;cursor:pointer}.st-iss:hover,.st-iss:focus-visible{border-color:var(--accent)}.st-iss small{color:var(--muted)}.st-go{margin-left:auto;color:var(--muted)}.st-ctx{margin-top:.5rem}.st-pols{display:flex;flex-wrap:wrap;gap:.4rem}.st-pol{font:inherit;font-size:.84rem;color:inherit;background:var(--sunken);border:1px solid var(--bd);border-radius:10px;padding:.35rem .6rem;cursor:pointer}.st-pol:hover,.st-pol:focus-visible{border-color:var(--accent)}.st-nh{margin:1.2rem 0 .5rem;font-size:.95rem}.st-next{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:.8rem;margin-bottom:.8rem}.st-card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:1rem 1.1rem}.st-card h3{margin:.1rem 0 .3rem;font-size:1rem}
 .st-gl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1rem;margin:.8rem 0 0;font-size:.86rem}.st-gl dt{font-weight:650}.st-gl dd{margin:0;color:var(--muted)}
 .b-wrap{display:grid;gap:1rem}.b-top{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between;align-items:flex-end}
 .b-top h2{margin:0 0 .3rem}.b-help{color:var(--muted);font-size:.86rem;margin:.2rem 0 .6rem;max-width:62ch}
@@ -3229,18 +3229,71 @@ const GLOSS=[['Pod','The smallest running unit: one or more containers that run 
  ['Service account','The identity a pod uses when it talks to the Kubernetes API.'],['RBAC','The rules that say which identity may do what in the cluster.'],
  ['NetworkPolicy','A rule about which pods may talk to which. No rule means everyone can talk to everyone.'],['Ingress / LoadBalancer','The ways traffic from the internet reaches your apps.'],
  ['CVE','A publicly known security hole in software inside a container image.'],['Helm chart','A packaged set of Kubernetes files you install with one command.']];
+//: How old a scan may get before "Look at what you have" asks for a fresh one.
+const ST_STALE_DAYS=7;
+function stPrevRisk(){ const h=D.history||[], i=h.findIndex(r=>r.scan_id===D.scan.scan_id); return i>=0&&h[i+1]?h[i+1]:null; }
+async function stDemo(){
+  const r=await fetch('/api/runtime/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scan_id:D.scan.scan_id})}).then(r=>r.json()).catch(()=>({error:'Could not reach the server.'}));
+  if(r.error){ alert(r.error); return; } location.reload();
+}
+function stPolicy(k){ polSel=k; location.hash='#policies'; }
 function startView(){
   const iss=(D.workload_issues||[]).slice().sort(fixFirst), urgent=iss.filter(i=>isLive(i)||['CRITICAL','HIGH'].includes(i.severity));
-  let pol=0; try{ pol=polCards().filter(c=>c.s[0]!=='ok').length; }catch(e){}
+  let cards=[]; try{ cards=polCards(); }catch(e){}
+  const RANK={bad:0,warn:1,ok:2}, needPol=cards.filter(c=>c.s[0]!=='ok').sort((a,b)=>RANK[a.s[0]]-RANK[b.s[0]]);
   const step=(n,done,t,body,acts)=>`<div class='st-step ${done?'done':''}'><span class='st-n'>${done?'✔':n}</span><div class='st-b'><h3>${t}</h3>${body}<div class='st-a'>${acts}</div></div></div>`;
   const btn=(l,js,p)=>`<button type='button' class='${p?'btn':'b-ghost'}' onclick='${js}'>${l}</button>`;
-  const top=urgent.slice(0,3).map(i=>`<div class='st-iss'><span class='sev ${i.severity}'>${i.severity}</span><b>${esc(i.title)}</b>${isLive(i)?' '+rtBadge(i):''}<small>${esc(i.workload)}</small></div>`).join('');
-  return `<div class='panel'><h2>Welcome. Start here</h2><p class='b-help'>This tool <b>only reads</b> your cluster. It cannot change, delete or deploy anything, so you cannot break production by clicking around. Follow the steps in order; each one shows where you are.</p></div>
-   ${step(1,true,'Look at what you have',`<p class='b-help'>The latest scan is <b>${esc(D.scan.name||D.scan.scan_id)}</b>: ${iss.length} thing(s) to fix, risk ${D.scan.cluster_risk??''}/10.</p>`,btn('Run a new scan',"location.hash='#tasks'")+btn('Switch scan',"location.hash='#scans'"))}
-   ${step(2,!urgent.length,'Fix what is urgent first',urgent.length?`<p class='b-help'><b>${urgent.length}</b> serious issue(s). Highest first, because they are the ones an attacker can use. Each issue explains why, how to fix it and how to check.</p>${top}`:`<p class='b-help'>No critical or high issues.</p>`,btn('Open the issue list',"location.hash='#issues'",1))}
-   ${step(3,!pol,'Review the policies that limit damage',`<p class='b-help'>${pol?`<b>${pol}</b> of 6 safety policies need attention.`:'All 6 safety policies are in place.'} These decide how far an attacker can get after one mistake.`,btn('Review the policies',"location.hash='#policies'",1))}
-   ${step(4,false,'Build new things the safe way',`<p class='b-help'>Do not write YAML from scratch. Drag components together, keep the safe defaults, and download a Helm chart that already passes the checks.`,btn('Open the builder',"location.hash='#build'",1))}
-   ${step(5,false,'Keep it clean',`<p class='b-help'>Re-scan after a fix to confirm it worked. If a finding is a deliberate choice, <b>accept the risk</b> with a reason and an end date so it is reviewed again, not forgotten.`,btn('Accepted risks',"location.hash='#risks'")+btn('Tasks',"location.hash='#tasks'"))}
+
+  // 1. The scan: how old, and which way the risk moved since the previous scan of this cluster.
+  const t=Date.parse(D.scan.generated_at), days=isNaN(t)?null:Math.floor((Date.now()-t)/86400000);
+  const stale=days!=null&&days>ST_STALE_DAYS, prev=stPrevRisk(), cur=D.scan.cluster_risk;
+  const age=days==null?'':days<1?'today':days===1?'yesterday':`${days} days ago`;
+  const trend=prev&&prev.risk_score!=null?(cur>prev.risk_score?` <b style='color:var(--crit)'>up from ${prev.risk_score}</b>`:cur<prev.risk_score?` <b style='color:var(--low)'>down from ${prev.risk_score}</b>`:', unchanged since the previous scan'):'';
+  const s1=step(1,!stale,'Look at what you have',
+    `<p class='b-help'>The latest scan is <b>${esc(D.scan.name||D.scan.scan_id)}</b>${age?`, taken <b>${age}</b>`:''}: ${iss.length} thing(s) to fix, risk ${cur??''}/10${trend}.</p>`
+    +(stale?`<p class='b-help'>That is more than ${ST_STALE_DAYS} days old. The cluster has probably changed since, so scan again before you act on it.</p>`:''),
+    btn(stale?'Scan again':'Run a new scan',"location.hash='#tasks'",stale)+btn('Switch scan',"location.hash='#scans'"));
+
+  // 2. The few to fix first, each one a click away.
+  const top=urgent.slice(0,3).map(i=>`<button type='button' class='st-iss' onclick='openIssueByGroup(${JSON.stringify(i.aggregation_group)})' title='Why it matters and how to fix it'><span class='sev ${i.severity}'>${i.severity}</span><b>${esc(i.title)}</b>${isLive(i)?' '+rtBadge(i):''}<small>${esc(i.workload)}</small><span class='st-go'>&rsaquo;</span></button>`).join('');
+  const s2=step(2,!urgent.length,'Fix what is urgent first',urgent.length
+    ?`<p class='b-help'><b>Start with these ${Math.min(3,urgent.length)}.</b> Anything an attacker is already using comes first, then the most severe. Click one for why it matters, how to fix it and how to check.</p>${top}<p class='b-help st-ctx'>${urgent.length} serious issue(s) in total, out of ${iss.length}.</p>`
+    :`<p class='b-help'>No critical or high issues, and nothing is being exploited.</p>`,
+    btn('Open the issue list',"location.hash='#issues'",1));
+
+  // 3. Runtime: is anyone exploiting it right now?
+  const rc=D.runtime_correlation, c=(rc&&rc.correlation)||null;
+  const rt_t=rc?Date.parse(rc.collected_at):NaN, rt_days=isNaN(rt_t)?null:Math.floor((Date.now()-rt_t)/86400000);
+  const rt_old=rt_days!=null&&rt_days>ST_STALE_DAYS, live=iss.filter(isLive).length;
+  const rt_when=rt_days==null?'':rt_days<1?' today':rt_days===1?' yesterday':` ${rt_days} days ago`;
+  const s3=c
+    ?step(3,!rt_old,'Is anyone exploiting it right now?',
+      `<p class='b-help'>${rc.demo?"<b>Sample events</b> (this mock scan's demo feed, not a real sensor). ":''}Falco events collected${rt_when}: <b>${c.total_alerts}</b>. `
+      +(live?`<b style='color:var(--crit)'>${live} issue(s) are being exploited live</b>, at the top of step 2.`
+        :c.confirmed_exploitation?`${c.confirmed_exploitation} hit the exact resource of an issue, but ${rt_old?'that was':'it is'} older than ${ST_STALE_DAYS} days: history, not a live intrusion.`
+        :'None hit the exact resource of an issue.')
+      +` ${c.runtime_only} event(s) matched no known weakness.</p>`
+      +(rt_old?`<p class='b-help'>These events are too old to say what is happening now. Refresh them from Falco.</p>`:''),
+      btn(rt_old?'Refresh from Falco':'Open Runtime',"location.hash='#runtime'",1))
+    :step(3,false,'Is anyone exploiting it right now?',
+      `<p class='b-help'>No runtime events for this scan. A scan shows what <i>could</i> be attacked; Falco shows what <i>is</i> happening. Connect it and any issue an attacker is acting on jumps to the top of the list.</p>`,
+      btn('Set up Falco',"location.hash='#runtime'",1)+btn('Try with sample events','stDemo()'));
+
+  // 4. Policies that limit damage, named, worst first.
+  const s4=step(4,cards.length&&!needPol.length,'Review the policies that limit damage',
+    cards.length?(needPol.length
+      ?`<p class='b-help'>These decide how far an attacker gets after one mistake. ${needPol.length} of ${cards.length} need attention:</p><div class='st-pols'>${needPol.map(c=>`<button type='button' class='st-pol' onclick='stPolicy(${JSON.stringify(c.k)})'><span class='cv-st ${c.s[0]}'>${esc(c.s[1])}</span> ${esc(c.t)}</button>`).join('')}</div>`
+      :`<p class='b-help'>All ${cards.length} safety policies are in place.</p>`)
+      :`<p class='b-help'>This scan was saved before the cluster inventory existed. Scan again to review policies.</p>`,
+    btn('Review the policies',"location.hash='#policies'",1));
+
+  const next=(t,d,js,l)=>`<div class='st-card'><h3>${t}</h3><p class='b-help'>${d}</p>${btn(l,js)}</div>`;
+  return `<div class='panel'><h2>Welcome. Start here</h2><p class='b-help'>This tool <b>only reads</b> your cluster. It cannot change, delete or deploy anything, so you cannot break production by clicking around. Four steps, each showing where you are.</p></div>
+   ${s1}${s2}${s3}${s4}
+   <h3 class='st-nh'>What next</h3><div class='st-next'>
+    ${next('Keep it clean','Scan again after a fix to confirm it worked. If a finding is a deliberate choice, <b>accept the risk</b> with a reason and an end date so it is reviewed again, not forgotten.',"location.hash='#risks'",'Accepted risks')}
+    ${next('Build new things the safe way','Do not write YAML from scratch. Drag components together, keep the safe defaults, and download a Helm chart that already passes the checks.',"location.hash='#build'",'Open the builder')}
+   </div>
    <details class='panel'><summary><b>Plain-language glossary</b></summary><dl class='st-gl'>${GLOSS.map(([t,d])=>`<dt>${t}</dt><dd>${d}</dd>`).join('')}</dl></details>`;
 }
 /* ---- What changed: the first question in any incident ---------------------------------------- */

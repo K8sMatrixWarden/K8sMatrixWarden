@@ -10,7 +10,8 @@ def issue(rule="workload-privileged", score=20.0, res=RES):
 
 
 def corr(level, rule="workload-privileged", res=RES, fresh=True, sev="HIGH",
-         pod="web-5f9586cd5b-9zskz", falco="Terminal shell in container", ts="2026-12-01T10:00:00"):
+         pod="web-5f9586cd5b-9zskz", falco="Terminal shell in container", ts=None):
+    ts = ts or ("2026-12-01T10:00:00" if fresh else "2026-10-20T10:00:00")
     return {"confidence": level, "tactic": "Execution", "severity": sev, "timestamp": ts,
             "freshness": "recent" if fresh else "historical", "age_days": 0.5 if fresh else 40,
             "resource": pod, "namespace": "shop", "verdict": "v",
@@ -18,8 +19,11 @@ def corr(level, rule="workload-privileged", res=RES, fresh=True, sev="HIGH",
             "static_findings": [] if level == "runtime-only" else [{"rule_id": rule, "resource": res}]}
 
 
+NOW = "2026-12-02T00:00:00+00:00"   # the fixtures' events are hours old as of this
+
+
 def run(issues, *cs, risk=2.5):    # 2.5 = 10 × 20 / (20 + K)
-    return apply_runtime(issues, {"correlation": {"correlations": list(cs)}}, risk)
+    return apply_runtime(issues, {"correlation": {"correlations": list(cs)}}, risk, now=NOW)
 
 
 def test_live_confirmed_raises_score_and_cluster_risk():
@@ -78,3 +82,14 @@ def test_fix_first_order_is_live_then_severity_then_score():
     got = [i["rule_id"] if "runtime" not in i else i["runtime"]["fresh"]
            for i in sorted([high, old_med, crit, live_med], key=fix_first_key)]
     assert got == [True, "admin", "audit", False]
+
+
+def test_live_is_measured_against_now_not_against_collection_time():
+    """A scan opened 20 days after its events were collected must not still say
+    "Exploited live": the stored verdict was `recent` only as of collection."""
+    c = corr("confirmed")                      # stored as recent, timestamp 2026-12-01
+    later = apply_runtime([issue()], {"correlation": {"correlations": [c]}}, 2.5,
+                          now="2026-12-21T00:00:00+00:00")
+    i = later["issues"][0]
+    assert i["runtime"]["level"] == "confirmed" and not i["runtime"]["fresh"]
+    assert i["score"] == 20.0 and round(i["runtime"]["age_days"]) == 20

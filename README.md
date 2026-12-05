@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/python-3.10%2B-blue"/>
   <img src="https://img.shields.io/badge/deps-zero%20(stdlib%20core)-brightgreen"/>
   <img src="https://img.shields.io/badge/rules-55-orange"/>
-  <img src="https://img.shields.io/badge/tests-978%20passing-success"/>
+  <img src="https://img.shields.io/badge/tests-979%20passing-success"/>
   <img src="https://img.shields.io/badge/license-see%20LICENSE-lightgrey"/>
 </p>
 
@@ -367,7 +367,7 @@ front of the port before exposing it.
 
 **Python 3.10 through 3.14, and nothing else.** The core engine imports only the standard
 library, so no dependency can lag a new Python release. The 3.10 floor comes from the
-optional extras, not the engine. Verified on 3.11 and 3.14 with 978 of 978 tests passing.
+optional extras, not the engine. Verified on 3.11 and 3.14 with 979 of 979 tests passing.
 **3.11 or 3.12 is the safest choice** for a real deployment.
 
 ```bash
@@ -398,7 +398,7 @@ covers all of that from scratch.
 | Secure-design builder | Tested, including against a real cluster (generated manifests applied and violations rejected) |
 | Runtime rules workbench | Tested (rule generation and simulation); Falco deploy exercised on a local cluster |
 | Dependencies (SBOM, vulnerabilities, runtime use) | Unit-tested parsing; end to end on a live cluster not yet re-verified |
-| Test suite | 978 passing, 0 failures |
+| Test suite | 979 passing, 0 failures |
 
 Two reported numbers are worth understanding before reading a report:
 
