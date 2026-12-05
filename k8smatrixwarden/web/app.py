@@ -1158,11 +1158,17 @@ class WebApp:
             from ..agents.scanner import ScannerAgent
             request = ScanRequest(scope=scope, selector=selector, mode=ScanMode.SYNC)
             try:
-                from ..core.suppressions import system_defaults
+                # Same accepted risks a CLI scan applies: the dashboard's own list (saved
+                # next to the reports), the repo file in the server's folder, and the
+                # system-component allowlist. Without this, a risk accepted on the
+                # Accepted risks page came straight back on the next dashboard scan.
+                from ..core.suppressions import discover
+                suppressions, supp_problems = discover(
+                    self.reports_dir, include_defaults=data.get("default_allowlist", True))
                 result = ScannerAgent(self.p).scan(
                     request, collector, mode_label="mock" if mock else "live",
-                    name=scan_name,
-                    suppressions=system_defaults() if data.get("default_allowlist", True) else None)
+                    name=scan_name, suppressions=suppressions)
+                result.suppression_notes = list(result.suppression_notes) + supp_problems
             except Exception as exc:
                 return _json({"error": f"Scan failed: {exc}"}, 400)
         finally:

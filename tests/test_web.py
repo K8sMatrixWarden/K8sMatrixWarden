@@ -302,3 +302,17 @@ def test_every_page_shares_one_sidebar_and_marks_its_own_item():
               f"data-nav='{i}' href=" in nav and "aria-current='page'" in
               nav.split(f"data-nav='{i}'")[1].split(">")[0]]
         assert on == ([key] if key else []), (page, on)
+
+
+def test_dashboard_scan_applies_risks_accepted_on_the_dashboard():
+    app = _app()
+    rule = "net-dashboard-exposed"
+    r = app.route("POST", "/api/suppressions",
+                  body=json.dumps({"rule": rule, "reason": "demo only, ticket SEC-1"}).encode())
+    assert r.status == 201
+    _scan(app)
+    data = json.loads(app.route("GET", "/api/dashboard").text)
+    assert any(s["rule"] == rule and s["reason"] == "demo only, ticket SEC-1"
+               for s in data["scan"]["suppressed"])
+    assert not any(f["rule_id"] == rule for f in data["findings"])
+    assert any(s.get("default") for s in data["scan"]["suppressed"])     # allowlist too
