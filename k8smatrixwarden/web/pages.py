@@ -1474,7 +1474,7 @@ function missionControl(delta){
         ${tile(nExp,'Internet-reachable pods',nExp?'crit':'good','','ovCluster("pods","internet")')}
         ${tile(ex.internet_admin||0,'… running as cluster-admin',(ex.internet_admin||0)?'crit':'good','','ovIssues(["exposed","admin"])')}
         ${tile(wp.privileged||0,'Privileged pods',(wp.privileged||0)?'warn':'good',`of ${wp.total||0}`,'ovCluster("pods","priv")')}
-        ${tile(ex.admin||0,'Cluster-admin identities',(ex.admin||0)?'warn':'good','','ovCluster("identities","admin")')}
+        ${tile(ex.admin||0,'Internal pods running as cluster-admin',(ex.admin||0)?'warn':'good',(ex.admin||0)?`via ${cvRows('identities').filter(r=>r.admin).length} admin account(s)`:'','ovCluster("identities","admin")')}
       </div>
       <div class='mc-more2'><a href='/#cluster'>Privilege, network and node detail in Cluster &rarr;</a></div>
     </section>
