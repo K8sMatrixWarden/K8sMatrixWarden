@@ -73,3 +73,18 @@ _TAG_FOR_TACTIC = {
     "Discovery": "mitre_discovery", "Lateral Movement": "mitre_lateral_movement",
     "Impact": "mitre_impact",
 }
+
+
+def mock_feed(collector, result, scope) -> Optional[dict]:
+    """The runtime block a MOCK scan carries, so static x runtime correlation is visible
+    from the first `scan --mock` with no Falco anywhere. The events are `sample_events`, run
+    through `build_runtime_feed` (the same path a live pull takes), and the block is
+    labelled `source: "mock-demo"` so no surface can mistake it for a real sensor."""
+    from .falco_feed import build_runtime_feed
+    events = sample_events(result)
+    if not events:
+        return None
+    feed = build_runtime_feed(collector, result.findings, scope, events=events)
+    if feed:
+        feed.update(source="mock-demo", demo=True)
+    return feed

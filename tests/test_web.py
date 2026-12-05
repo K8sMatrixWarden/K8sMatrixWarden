@@ -39,9 +39,10 @@ def test_dashboard_is_spa_shell_and_api_reflects_scans():
     assert data["scan"]["scan_id"] == d["scan_id"]
     assert "threat_matrix" in data and "attack_path" in data and "runtime" in data
     assert len(data["findings"]) > 0
-    # The persisted-runtime slot is always present in the contract; None for a mock scan
-    # (which pulls no Falco feed) and populated when a --live scan baked one in.
-    assert "runtime_correlation" in data and data["runtime_correlation"] is None
+    # The persisted-runtime slot is always present in the contract. A mock scan carries the
+    # labelled sample feed (core/runtime_demo.mock_feed), never something posing as a sensor.
+    assert "runtime_correlation" in data
+    assert data["runtime_correlation"]["source"] == "mock-demo"
 
 
 def test_runtime_endpoint_correlates_and_detects_drift():

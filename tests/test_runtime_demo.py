@@ -99,3 +99,27 @@ def test_http_demo_endpoint_runs_through_real_ingestion_and_labels_itself(tmp_pa
     store.save(empty)
     bad = app.route("POST", "/api/runtime/demo", body=json.dumps({"scan_id": empty.scan_id}).encode())
     assert bad.status == 400 and "no finding" in json.loads(bad.body)["error"]
+
+
+def _saved_runtime(tmp_path, *extra):
+    import glob
+    from k8smatrixwarden.cli.main import main
+    assert main(["scan", "--mock", "--reports-dir", str(tmp_path), "-o", "brief", *extra]) == 0
+    return json.load(open(glob.glob(str(tmp_path / "scan-*.json"))[0])).get("runtime")
+
+
+def test_mock_scan_carries_a_labelled_sample_feed_that_raises_an_issue(tmp_path):
+    from k8smatrixwarden.core.runtime_priority import apply_runtime
+    rt = _saved_runtime(tmp_path)
+    assert rt["source"] == "mock-demo" and rt["demo"] is True
+    c = rt["correlation"]
+    assert c["confirmed_exploitation"] == 1 and c["runtime_only"] == 1
+    issues = json.load(open(next(tmp_path.glob("scan-*.json"))))["workload_issues"]
+    view = apply_runtime(issues, rt, 9.6)["issues"]
+    assert any((i.get("runtime") or {}).get("level") == "confirmed" and i["runtime"]["fresh"]
+               and i["score"] > i["base_score"] for i in view)
+    assert any(i.get("source") == "runtime" for i in view)
+
+
+def test_no_runtime_flag_keeps_mock_scan_static_only(tmp_path):
+    assert _saved_runtime(tmp_path, "--no-runtime") is None

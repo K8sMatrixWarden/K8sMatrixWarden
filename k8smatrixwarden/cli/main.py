@@ -84,10 +84,26 @@ def _attach_runtime_feed(result, collector, request, a) -> None:
     drift straight into `result.runtime`, so the dashboard shows "what is being exploited
     right now" without any manual event paste. Best-effort and fully additive: any problem
     is surfaced as a warning line and the static scan result is returned unchanged. Skipped
-    for mock scans and when --no-runtime is given."""
-    if getattr(a, "mock", False) or not getattr(a, "live", False):
-        return
+    for --no-runtime. A mock scan gets the labelled sample feed (core/runtime_demo.py), so
+    the correlation is demonstrable with no Falco deployed."""
     if getattr(a, "no_runtime", False):
+        return
+    if getattr(a, "mock", False) or not getattr(a, "live", False):
+        if getattr(a, "fixture", None):
+            return
+        from ..core.runtime_demo import mock_feed
+        try:
+            feed = mock_feed(collector, result, request.scope)
+        except Exception as exc:  # demo data must never break a completed scan
+            print(f"warning: mock Falco feed skipped ({exc})", file=sys.stderr)
+            return
+        if feed:
+            result.runtime = feed
+            c = feed["correlation"]
+            print(f"[runtime] mock Falco feed (sample events, not a real sensor) → "
+                  f"{c['confirmed_exploitation']} confirmed exploited, "
+                  f"{c['correlated']} correlated, {c['runtime_only']} runtime-only",
+                  file=sys.stderr)
         return
     from ..core.falco_feed import since_to_seconds, build_runtime_feed
 

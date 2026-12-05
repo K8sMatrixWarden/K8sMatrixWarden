@@ -150,12 +150,17 @@ def test_attach_runtime_feed_correlates_and_persists():
     assert "drift" in result.runtime
 
 
-def test_attach_runtime_feed_skips_when_not_live_or_opted_out():
-    for a in (_args(live=False), _args(mock=True), _args(no_runtime=True)):
+def test_attach_runtime_feed_never_pulls_the_cluster_when_not_live_or_opted_out():
+    """A non-live scan never reads the collector's Falco stream: it gets the labelled
+    sample feed instead (or nothing), and --no-runtime gets nothing at all."""
+    real = [{"source": "syscall", "output_fields": {"proc.name": "bash"}}]
+    for a in (_args(live=False), _args(mock=True)):
         result = _result()
-        _attach_runtime_feed(result, _FakeCollector([{"source": "syscall",
-                             "output_fields": {"proc.name": "bash"}}]), _request(), a)
-        assert result.runtime is None
+        _attach_runtime_feed(result, _FakeCollector(real), _request(), a)
+        assert result.runtime is None or result.runtime["source"] == "mock-demo"
+    result = _result()
+    _attach_runtime_feed(result, _FakeCollector(real), _request(), _args(no_runtime=True))
+    assert result.runtime is None
 
 
 def test_attach_runtime_feed_no_events_leaves_result_static():

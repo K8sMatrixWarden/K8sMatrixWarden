@@ -208,7 +208,7 @@ def _try_json_object(line: str):
 
 
 def build_runtime_feed(collector, findings, scope, *, namespace: str = "falco",
-                       since_seconds: int = 3600):
+                       since_seconds: int = 3600, events: list | None = None):
     """Pull Falco events from `collector`, correlate them against `findings`, and detect
     drift against the live pods, the one place the runtime block is assembled, shared by
     the CLI (`scan --live`) and the dashboard's Refresh. Returns the runtime dict, or None
@@ -219,7 +219,9 @@ def build_runtime_feed(collector, findings, scope, *, namespace: str = "falco",
 
     from .runtime_identity import enrich_events
 
-    events = normalize_events(collector.collect_runtime_events(
+    # `events` given: raw Falco-shaped dicts from somewhere other than the cluster (the
+    # mock scan's sample feed), judged by exactly the same pipeline as a real pull.
+    events = normalize_events(events if events is not None else collector.collect_runtime_events(
         namespace=namespace, since_seconds=since_seconds))
     if not events:
         return None

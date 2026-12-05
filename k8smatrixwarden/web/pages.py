@@ -1457,6 +1457,7 @@ function missionControl(delta){
       <h3>Risk score</h3>${gauge(s.cluster_risk,rc)}
       <div class='mc-rate' style='color:${rc}'>${esc(s.rating)}</div>
       <div class='mc-sub'>${delta.replace(/class='s'/,"class='mc-d'")}</div>
+      ${D.runtime_risk&&D.runtime_risk.with_runtime>D.runtime_risk.stored?`<div class='mc-sub' title='Recomputed with live Falco evidence: confirmed issues ×${D.runtime_risk.multiplier}, runtime-only events added. The scan itself is unchanged.'><b style='color:var(--crit)'>${D.runtime_risk.stored} &rarr; ${D.runtime_risk.with_runtime}</b> with runtime</div>`:''}
       <div class='mc-sub'>${s.total} resource findings · ${wi.length} issues to fix</div>
     </section>
     <section class='mc-c' aria-label='Issues by severity'>
@@ -1833,11 +1834,21 @@ function issuesData(){
   const byId={}; (D.findings||[]).forEach(f=>byId[f.resource_finding_id]=f);
   D.__iss=(D.workload_issues||[]).map((w,i)=>{
     const f=byId[(w.resource_finding_ids||[])[0]]||{}, tags=f.exploitable_by||[];
-    return {i,w,f,exposed:tags.includes('ingress'),admin:tags.includes('rbac-escalation'),
+    return {i,w,f,exposed:tags.includes('ingress'),admin:tags.includes('rbac-escalation'),rt:!!w.runtime,
       text:[w.title,w.rule_id,w.workload,w.namespace,w.owner,w.owning_shard,(w.tactics||[]).join(' ')].join(' ').toLowerCase()};});
   return D.__iss;
 }
-const issueFlags=r=>[r.exposed?chip('Internet-exposed',true):'',r.admin?chip('cluster-admin identity',true):''].join('');
+// Runtime evidence (core/runtime_priority.py): live confirmed raises the score; historical and
+// corroborated are badges only; runtime-only / unmatched confirmed are their own issues.
+const rtBadge=w=>{ const t=w.runtime; if(!t) return '';
+  const smp=(D.runtime_correlation||{}).demo?" <small title='From the mock scan&#39;s sample events, not a real sensor'>(sample)</small>":'';
+  return rtBadge0(t)+smp; };
+const rtBadge0=t=>{
+  if(t.level==='confirmed') return t.fresh?`<span class='badge confirmed' title='Falco saw activity on this exact resource'>Exploited live</span>`
+    :`<span class='badge corroborated' title='History, not a live intrusion'>Seen ${t.age_days!=null?Math.round(t.age_days)+' days ago':'earlier'}</span>`;
+  if(t.level==='corroborated') return `<span class='badge corroborated' style='opacity:.7' title='Same tactic seen at runtime, no resource-level link'>Runtime-aligned</span>`;
+  return `<span class='badge runtime-only' title='Falco event with no matching static finding'>Runtime</span>`; };
+const issueFlags=r=>[rtBadge(r.w),r.exposed?chip('Internet-exposed',true):'',r.admin?chip('cluster-admin identity',true):''].join('');
 function issueMatch(r){
   const w=r.w;
   if(isSev.size&&!isSev.has(w.severity)) return false;
@@ -1847,6 +1858,7 @@ function issueMatch(r){
   if(isTac&&!(w.tactics||[]).includes(isTac)) return false;
   if(isFlags.has('exposed')&&!r.exposed) return false;
   if(isFlags.has('admin')&&!r.admin) return false;
+  if(isFlags.has('runtime')&&!r.rt) return false;
   if(isQ&&!r.text.includes(isQ)) return false;
   return true;
 }
@@ -1875,7 +1887,7 @@ function isRefresh(){
   if(!$('#is-body')) return;
   const all=issuesData(), counts={}; all.forEach(r=>counts[r.w.severity]=(counts[r.w.severity]||0)+1);
   $('#is-chips').innerHTML=SEV.slice(0,4).filter(s=>counts[s]).map(s=>`<button type='button' class='is-chip ${isSev.has(s)?'on':''}' data-sev='${s}' aria-pressed='${isSev.has(s)}' onclick='isToggleSev("${s}")'><span class='sev ${s}'>${s}</span> ${counts[s]}</button>`).join('')
-    +`<span class='is-sep'></span>`+[['exposed','Internet-exposed',all.filter(r=>r.exposed).length],['admin','Cluster-admin identity',all.filter(r=>r.admin).length]]
+    +`<span class='is-sep'></span>`+[['exposed','Internet-exposed',all.filter(r=>r.exposed).length],['admin','Cluster-admin identity',all.filter(r=>r.admin).length],['runtime','Runtime evidence',all.filter(r=>r.rt).length]]
     .map(([k,l,n])=>`<button type='button' class='is-chip ${isFlags.has(k)?'on':''}' aria-pressed='${isFlags.has(k)}' onclick='isToggleFlag("${k}")'>${l} <b>${n}</b></button>`).join('');
   let rows=all.filter(issueMatch);
   const key=ISORT[isSort]; rows=[...rows].sort((a,b)=>{const x=key(a),y=key(b);return (x>y?1:x<y?-1:0)*isDir||((b.w.score||0)-(a.w.score||0));});
@@ -1903,7 +1915,8 @@ function openIssue(i){
     <div class='cv-chips'><span class='sev ${w.severity}'>${w.severity}</span> ${issueFlags(r)}</div>
     <dl class='cv-facts'><dt>Where</dt><dd><b>${esc(w.workload)}</b></dd><dt>Rule</dt><dd><code>${esc(w.rule_id)}</code></dd>
       <dt>Owner</dt><dd>${esc(w.owner||'-')}${w.owner_source&&w.owner_source!=='namespace'?` <small>(label ${esc(w.owner_source)})</small>`:''}</dd><dt>Domain</dt><dd>${esc(domainName(w.owning_shard))}</dd><dt>Tactics</dt><dd>${(w.tactics||[]).map(esc).join(', ')||'-'}</dd>
-      <dt>Score</dt><dd>${(w.score||0).toFixed(1)}</dd></dl>
+      <dt>Score</dt><dd>${(w.score||0).toFixed(1)}${w.base_score&&w.runtime&&w.runtime.fresh&&w.runtime.level==='confirmed'?` <small>(${w.base_score.toFixed(1)} × ${(w.score_breakdown.runtime_multiplier||{}).weight} runtime)</small>`:''}</dd>
+      ${w.runtime?`<dt>Runtime</dt><dd>${rtBadge(w)} ${w.runtime.events} event${w.runtime.events===1?'':'s'}${w.runtime.last_seen?', last '+esc(fmtTime(w.runtime.last_seen)):''}${w.runtime.verdict?`<br><small>${esc(w.runtime.verdict)}</small>`:''} <a href='#runtime'>Runtime tab &rarr;</a></dd>`:''}</dl>
     ${f.message?`<div class='cv-iss' style='border-left-color:var(--${SEVVAR[w.severity]||'info'})'>${esc(f.message)}</div>`:''}
     <div id='is-ctx'><div class='fm'>Loading why it matters and how to fix it…</div></div>
     <div class='cv-dh'>Affected objects (${w.resource_count})</div>
@@ -2020,7 +2033,9 @@ function posturePanel(){
       fixed nor still open.</div>`:''}`;
 }
 function priorityList(){
-  const top=[...(D.workload_issues||[])].sort((a,b)=>SEV.indexOf(a.severity)-SEV.indexOf(b.severity)||b.score-a.score)
+  // Same order as the CLI brief (core/runtime_priority.fix_first_key): exploited live, severity, score.
+  const live=w=>!!(w.runtime&&w.runtime.level==='confirmed'&&w.runtime.fresh);
+  const top=[...(D.workload_issues||[])].sort((a,b)=>live(b)-live(a)||SEV.indexOf(a.severity)-SEV.indexOf(b.severity)||b.score-a.score)
     .filter(w=>w.severity==='CRITICAL'||w.severity==='HIGH').slice(0,6);
   if(!top.length) return "<div class='fm'>No Critical or High severity issues.</div>";
   return top.map(w=>`<a class='findlink fl2' href='javascript:openIssueByGroup("${esc(w.aggregation_group)}")' title='Why it matters and how to fix it'
@@ -2449,7 +2464,8 @@ async function rtRemove(){ if(!confirm('Remove the Falco this tool installed?'))
 async function rtPoll(id){ clearTimeout(RT.pollT); const r=await rtApi('falco-run',{run:id}); if(r.steps){ RT.run=r; rtRefresh(); } if(r.state==='running'){ RT.pollT=setTimeout(()=>rtPoll(id),2500); } else { const s=await rtApi('falco-status',{}); RT.status=s; const c=await rtApi('catalog',{}); if(c._ok) RT.cat=Object.assign(RT.cat||{},{custom:c.custom,curated:c.curated}); rtRefresh(); } }
 function runtimeFeed(){
   const rc=D.runtime_correlation;
-  const pre=rc&&rc.correlation?renderRuntime(rc.correlation,rc.drift||{drift:[],drift_count:0},rc)
+  const demoNote=rc&&rc.demo?"<div class='fm' style='border-left:3px solid var(--info);padding-left:.6rem;margin:.5rem 0'><b>Sample events.</b> This mock scan carries synthetic Falco events built from its own findings, run through the real correlation engine. They are not from a sensor. Scan a live cluster with Falco for real events.</div>":'';
+  const pre=rc&&rc.correlation?demoNote+renderRuntime(rc.correlation,rc.drift||{drift:[],drift_count:0},rc)
     :"<div class='fm'>No runtime events recorded for this scan yet. If Falco is deployed, select Refresh. Otherwise, try it with sample events below.</div>";
   const meta=rc&&rc.collected_at?`last updated ${esc(String(rc.collected_at))} · ${rc.events_seen||0} event(s)`:'';
   return `<div class='panel'><h2>Runtime correlation &amp; drift</h2>

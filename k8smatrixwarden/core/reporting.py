@@ -166,8 +166,11 @@ class ReportingEngine:
         """What an engineer wants at the end of a run: how bad, what to fix first and how,
         and what to do next. Plain text so it reads the same in a terminal and a CI log."""
         from .remediation import fix_for
+        from .runtime_priority import apply_runtime, fix_first_key, is_live_confirmed
         by_id = {f.resource_finding_id: f for f in result.findings}
-        issues = sorted(result.workload_issues, key=lambda i: -i.get("score", 0))
+        issues = sorted(apply_runtime(result.workload_issues, result.runtime)["issues"],
+                        key=fix_first_key)
+        sample = " (sample)" if (result.runtime or {}).get("demo") else ""
         r, c = result.risk, result.counts
         out = [f"{r.rating_emoji} Risk {r.cluster_risk}/10 ({r.rating})  ·  "
                f"{len(issues)} issue(s) to fix  ·  {c.get('CRITICAL', 0)} critical, {c.get('HIGH', 0)} high, "
@@ -177,15 +180,21 @@ class ReportingEngine:
         elif not issues:
             out.append("✔ No open issues.")
         else:
-            out.append(f"\nFix these first (ranked by severity and whether an attacker can reach them):")
+            out.append(f"\nFix these first (exploited live first, then by severity, then by whether an attacker can reach them):")
         for n, i in enumerate(issues[:top], 1):
             f = by_id.get((i.get("resource_finding_ids") or [""])[0])
             tags = (getattr(f, "exploitable_by", None) or []) if f else []
             why = [t for t, ok in (("reachable from the Internet", "ingress" in tags),
                                    ("its identity can reach secrets", "rbac-escalation" in tags)) if ok]
-            fix = fix_for(i["rule_id"]).get("how", "")
+            fix = fix_for(i["rule_id"]).get("how", "") if i.get("source") != "runtime" else ""
+            rt = i.get("runtime") or {}
+            live = (f"\n    runtime: EXPLOITED LIVE{sample}, score {i['base_score']:.1f} × runtime"
+                    if is_live_confirmed(i) else
+                    f"\n    runtime: Falco event, no matching static finding{sample}"
+                    if i.get("source") == "runtime" else "")
             out.append(f"\n {n}. [{i['severity']}] {i['title']}  ·  score {i.get('score', 0):.1f}\n"
                        f"    where: {i['workload']}" + (f"  ({i['resource_count']} objects)" if i.get("resource_count", 1) > 1 else "")
+                       + live
                        + (f"\n    exposure: {', '.join(why)}" if why else "")
                        + (f"\n    fix: {fix}" if fix else ""))
         if len(issues) > top:

@@ -774,6 +774,9 @@ class WebApp:
         for r in catalog:
             runtime_by_tactic.setdefault(r["tactic"], []).append(r["title"])
         exposed = [c.tactic for c in matrix.columns if c.hit_count]
+        from ..core.runtime_priority import apply_runtime
+        runtime_view = apply_runtime(latest.workload_issues, latest.runtime,
+                                     latest.risk.cluster_risk if latest.evidence_ok else None)
 
         return {
             "has_scan": True,
@@ -814,7 +817,10 @@ class WebApp:
             # below is unchanged and remains the resource-level record; this is the same
             # information grouped by the object an operator would edit.
             "aggregation": _workload_summary(latest),
-            "workload_issues": list(latest.workload_issues or []),
+            # Runtime evidence folded in at read time (core/runtime_priority.py): a pushed
+            # Falco event re-ranks issues immediately, and the stored scan is never rewritten.
+            "workload_issues": runtime_view["issues"],
+            "runtime_risk": runtime_view["risk"],
             # rbac_paths repeats the same escalation routes on every finding of a pod and was
             # most of the payload (28 MB on the DVKA cluster); the drawer fetches the routes
             # per finding from /api/finding, so the list view does not need them.
@@ -1164,6 +1170,13 @@ class WebApp:
                 except OSError:
                     pass
 
+        if mock and not data.get("fixture") and data.get("runtime", True):
+            # Same labelled sample feed `scan --mock` gets (core/runtime_demo.py).
+            try:
+                from ..core.runtime_demo import mock_feed
+                result.runtime = mock_feed(collector, result, scope) or result.runtime
+            except Exception:
+                pass                     # demo data must never fail a completed scan
         self.store.save(result)
         return _json({"scan_id": result.scan_id, "name": result.name,
                       "display_name": result.display_name,
