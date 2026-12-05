@@ -465,48 +465,67 @@ def curated_rules() -> list[dict]:
     return out
 
 
-_DEFAULT_URL = "https://raw.githubusercontent.com/falcosecurity/rules/main/rules/falco_rules.yaml"
+_RAW = "https://raw.githubusercontent.com/falcosecurity/rules/main/rules/"
+_DEFAULT_URL = _RAW + "falco_rules.yaml"
+#: Falco's rule sets: name -> (file in the rules repository, falcoctl artifact). Falco loads only `stable` unless the others are added.
+RULE_SETS = {"stable": ("falco_rules.yaml", "falco-rules:5"),
+             "incubating": ("falco-incubating_rules.yaml", "falco-incubating-rules:5"),
+             "sandbox": ("falco-sandbox_rules.yaml", "falco-sandbox-rules:5")}
 
 
-def default_rules(cache_dir: str, fetcher: Optional[Callable[[str], str]] = None) -> dict:
-    """Falco's own shipped rules, as a reference list. Read from a local cache; fetched once from the
-    falcosecurity/rules repository when absent. It is the current upstream list, which can differ from the
-    exact version a cluster runs, and the page says so."""
-    import yaml
-    path = os.path.join(cache_dir, "falco_rules.yaml")
-    text = ""
+def _read_rule_set(cache_dir: str, ruleset: str, fetcher: Optional[Callable[[str], str]]) -> tuple[str, str]:
+    """The text of one upstream rule file, from the local cache or fetched once. Returns (text, error)."""
+    fname = RULE_SETS[ruleset][0]
+    path = os.path.join(cache_dir, fname)
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
+        if text:
+            return text, ""
     except OSError:
         pass
-    if not text:
-        try:
-            if fetcher:
-                text = fetcher(_DEFAULT_URL)
-            else:
-                import urllib.request
-                with urllib.request.urlopen(_DEFAULT_URL, timeout=20) as r:                        # noqa: S310
-                    text = r.read().decode("utf-8", "replace")
-            os.makedirs(cache_dir, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(text)
-        except Exception as exc:
-            return {"rules": [], "error": f"Could not fetch Falco's default rule list ({str(exc)[:100]}). Try again when this machine is online."}
-    out = []
     try:
-        for item in yaml.safe_load(text) or []:
-            if isinstance(item, dict) and "rule" in item:
-                tags = [str(t) for t in (item.get("tags") or [])]
-                mitre = next((t for t in tags if t.startswith("mitre_")), "")
-                out.append({"id": "falco:" + item["rule"], "name": item["rule"], "kind": "default", "engine": "Falco",
-                            "source": item.get("source", "syscall"), "priority": str(item.get("priority", "")).upper(),
-                            "tactic": mitre.replace("mitre_", "").replace("_", " ").title(), "technique": next((t for t in tags if re.match(r"^T\d{4}", t)), ""),
-                            "watches": " ".join(str(item.get("desc", "")).split())[:240], "why": "", "condition": " ".join(str(item.get("condition", "")).split())[:400],
-                            "enabled": item.get("enabled", True) is not False, "editable": False, "tags": tags})
-    except yaml.YAMLError as exc:
-        return {"rules": [], "error": "The cached rule list could not be read: " + str(exc)[:100]}
-    return {"rules": out, "error": ""}
+        if fetcher:
+            text = fetcher(_RAW + fname)
+        else:
+            import urllib.request
+            with urllib.request.urlopen(_RAW + fname, timeout=20) as r:                        # noqa: S310
+                text = r.read().decode("utf-8", "replace")
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return text, ""
+    except Exception as exc:
+        return "", f"Could not fetch Falco's {ruleset} rule list ({str(exc)[:100]}). Try again when this machine is online."
+
+
+def default_rules(cache_dir: str, fetcher: Optional[Callable[[str], str]] = None, sets: tuple = ("stable",)) -> dict:
+    """Falco's own shipped rules, as a reference list. Read from a local cache; fetched once from the
+    falcosecurity/rules repository when absent. It is the current upstream list, which can differ from the
+    exact version a cluster runs, and the page says so. `sets` picks which rule files to list; each rule
+    carries its `ruleset`."""
+    import yaml
+    out, errors = [], []
+    for ruleset in sets:
+        if ruleset not in RULE_SETS:
+            continue
+        text, err = _read_rule_set(cache_dir, ruleset, fetcher)
+        if err:
+            errors.append(err)
+            continue
+        try:
+            for item in yaml.safe_load(text) or []:
+                if isinstance(item, dict) and "rule" in item:
+                    tags = [str(t) for t in (item.get("tags") or [])]
+                    mitre = next((t for t in tags if t.startswith("mitre_")), "")
+                    out.append({"id": "falco:" + item["rule"], "name": item["rule"], "kind": "default", "engine": "Falco", "ruleset": ruleset,
+                                "source": item.get("source", "syscall"), "priority": str(item.get("priority", "")).upper(),
+                                "tactic": mitre.replace("mitre_", "").replace("_", " ").title(), "technique": next((t for t in tags if re.match(r"^T\d{4}", t)), ""),
+                                "watches": " ".join(str(item.get("desc", "")).split())[:240], "why": "", "condition": " ".join(str(item.get("condition", "")).split())[:400],
+                                "enabled": item.get("enabled", True) is not False, "editable": False, "tags": tags})
+        except yaml.YAMLError as exc:
+            errors.append("The cached rule list could not be read: " + str(exc)[:100])
+    return {"rules": out, "error": " ".join(errors) if not out else ""}
 
 
 # ---- the analyst's saved rules ---------------------------------------------------------------------

@@ -9,6 +9,7 @@ description), never one somebody else deployed.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -99,7 +100,48 @@ def _secret_yaml(namespace: str, url: str) -> str:
                            "type": "Opaque", "stringData": {"SLACK_WEBHOOKURL": url}})
 
 
-def values(custom_rules_yaml: str = "", node_selector: Optional[dict] = None, alerts: Optional[dict] = None) -> dict:
+SETTINGS_FILE = "falco_settings.json"
+
+
+def clean_settings(raw: Optional[dict]) -> dict:
+    """Which of Falco's rule sets to load and which of its rules to switch off. Anything unknown is dropped."""
+    from .runtime_rules import RULE_SETS
+    raw = raw or {}
+    sets = ["stable"] + [x for x in ("incubating", "sandbox") if x in (raw.get("rule_sets") or [])]
+    names = sorted({str(n).strip() for n in (raw.get("disabled") or []) if isinstance(n, str) and 0 < len(n.strip()) <= 160
+                    and not re.search(r"[\x00-\x1f]", n)})[:300]
+    return {"rule_sets": [x for x in sets if x in RULE_SETS], "disabled": names}
+
+
+def load_settings(base: str) -> dict:
+    """{want, applied}: what the person has chosen, and what the last successful deploy put in the cluster."""
+    try:
+        with open(os.path.join(base, SETTINGS_FILE), encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        raw = {}
+    return {"want": clean_settings(raw.get("want")), "applied": clean_settings(raw.get("applied"))}
+
+
+def _write_settings(base: str, doc: dict) -> None:
+    os.makedirs(base, exist_ok=True)
+    with open(os.path.join(base, SETTINGS_FILE), "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=1)
+
+
+def save_settings(base: str, want: dict) -> dict:
+    cur = load_settings(base)
+    _write_settings(base, {"want": clean_settings(want), "applied": cur["applied"]})
+    return load_settings(base)
+
+
+def mark_applied(base: str) -> None:
+    cur = load_settings(base)
+    _write_settings(base, {"want": cur["want"], "applied": cur["want"]})
+
+
+def values(custom_rules_yaml: str = "", node_selector: Optional[dict] = None, alerts: Optional[dict] = None,
+           settings: Optional[dict] = None) -> dict:
     v = {"driver": {"kind": "modern_ebpf"},
          "falco": {"json_output": True, "json_include_output_property": True},
          "resources": {"requests": {"cpu": "100m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "1Gi"}},
@@ -111,6 +153,16 @@ def values(custom_rules_yaml: str = "", node_selector: Optional[dict] = None, al
         v["falcosidekick"] = {"enabled": True, "config": {"existingSecret": SECRET_NAME, "slack": {"minimumpriority": a["min_priority"]}}}
     if custom_rules_yaml.strip():
         v["customRules"] = {"kmw-rules.yaml": custom_rules_yaml}
+    cfg = clean_settings(settings)
+    extra = [x for x in cfg["rule_sets"] if x != "stable"]
+    if extra:                                  # the chart installs only the stable set; add the others, and tell Falco to read them
+        from .runtime_rules import RULE_SETS
+        refs = [RULE_SETS[x][1] for x in ["stable", *extra]]
+        v["falcoctl"] = {"config": {"artifact": {"install": {"refs": refs}, "follow": {"refs": refs}}}}
+        v["falco"]["rules_files"] = ["/etc/falco/falco_rules.yaml", *[f"/etc/falco/{RULE_SETS[x][0]}" for x in extra],
+                                     "/etc/falco/falco_rules.local.yaml", "/etc/falco/rules.d"]
+    if cfg["disabled"]:                        # Falco's own enable/disable list, applied after every rules file is loaded
+        v["falco"]["rules"] = [{"disable": {"rule": n}} for n in cfg["disabled"]]
     return v
 
 
@@ -174,11 +226,11 @@ def validate_args(namespace: str, context: str) -> None:
 
 
 def plan(st: dict, custom_rules_yaml: str = "", namespace: str = "falco", context: str = "", node_selector: Optional[dict] = None,
-         have=None, runner=None, alerts: Optional[dict] = None) -> dict:
+         have=None, runner=None, alerts: Optional[dict] = None, settings: Optional[dict] = None) -> dict:
     """What a deploy would do, with the exact commands, the generated values, and (when Helm is available) what the chart renders."""
     import yaml
     validate_args(namespace, context)
-    vals = values(custom_rules_yaml, node_selector, alerts)
+    vals = values(custom_rules_yaml, node_selector, alerts, settings)
     pre = preflight(st, have, namespace)
     if clean_alerts(alerts):
         pre.append({"id": "alerts", "title": "Alerts go to Slack", "status": "ok",
@@ -244,13 +296,14 @@ class Deployer:
         return self.runs.get(rid)
 
 
-def deploy_steps(st: dict, custom_rules_yaml: str, namespace: str, context: str, tmpdir: str, node_selector=None, alerts=None) -> tuple[list, dict]:
+def deploy_steps(st: dict, custom_rules_yaml: str, namespace: str, context: str, tmpdir: str, node_selector=None, alerts=None,
+                 settings=None) -> tuple[list, dict]:
     import yaml
     validate_args(namespace, context)
     a = clean_alerts(alerts)
     vf = os.path.join(tmpdir, "falco-values.yaml")
     with open(vf, "w", encoding="utf-8") as fh:
-        yaml.safe_dump(values(custom_rules_yaml, node_selector, alerts), fh, sort_keys=False)
+        yaml.safe_dump(values(custom_rules_yaml, node_selector, alerts, settings), fh, sort_keys=False)
     stdin = {"ns": _ns_yaml(namespace)}
     if a:
         stdin["secret"] = _secret_yaml(namespace, a["slack_webhook"])

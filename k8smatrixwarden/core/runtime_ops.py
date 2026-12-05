@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from typing import Optional
 
+from .evidence import log_text
 from .falco_feed import parse_falco_log
 from .runtime_rules import TACTICS, normalize
 
@@ -70,6 +71,7 @@ def health(logs: dict, window_hours: int = 24) -> dict:
     """Is Falco keeping up and loading its rules? From its own logs: dropped-event alerts, load errors, last event."""
     pods, total_drops, total_events = [], 0, 0
     for name, text in sorted(logs.items()):
+        text = log_text(text)
         evs = parse_falco_log(text)
         drops = [e for e in evs if str(e.get("rule", "")).startswith("Falco internal: syscall event drop")]
         n_drops = 0

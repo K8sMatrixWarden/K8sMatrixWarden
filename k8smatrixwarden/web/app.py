@@ -372,9 +372,19 @@ class WebApp:
                               "priorities": rr.PRIORITIES, "exception_fields": rr._EXC_FIELDS, "examples": rr.EXAMPLES})
             if action == "catalog":
                 cache = os.path.join(os.path.expanduser("~"), ".cache", "k8smatrixwarden")
-                dflt = rr.default_rules(cache) if data.get("defaults") else {"rules": [], "error": ""}
+                cfg = falco_deploy.load_settings(self.reports_dir)
+                dflt = rr.default_rules(cache, sets=tuple(cfg["want"]["rule_sets"])) if data.get("defaults") else {"rules": [], "error": ""}
+                for r in dflt["rules"]:                         # `enabled` is what Falco is running now; `will_be` is what a redeploy would give
+                    r["enabled"] = r["enabled"] and r["ruleset"] in cfg["applied"]["rule_sets"] and r["name"] not in cfg["applied"]["disabled"]
+                    r["will_be"] = r["ruleset"] in cfg["want"]["rule_sets"] and r["name"] not in cfg["want"]["disabled"]
                 return _json({"curated": rr.curated_rules(), "default": dflt["rules"], "default_error": dflt["error"],
-                              "custom": rr.list_saved(self.reports_dir)})
+                              "custom": rr.list_saved(self.reports_dir), "settings": cfg})
+            if action == "falco-settings":
+                if data.get("set") is not None:
+                    if not self.allow_scan:
+                        return _json({"error": "Changing rule settings is disabled on this server."}, 403)
+                    return _json(falco_deploy.save_settings(self.reports_dir, data["set"]))
+                return _json(falco_deploy.load_settings(self.reports_dir))
             if action == "generate":
                 y = rr.to_yaml(spec)
                 return _json({"yaml": y, "condition": rr.condition(spec), "lint": rr.lint(y), "explain": [] if rr.normalize(spec)["advanced"] else rr.explain(spec)})
@@ -415,7 +425,11 @@ class WebApp:
             if action == "coverage":
                 from ..core import runtime_ops as ops
                 cache = os.path.join(os.path.expanduser("~"), ".cache", "k8smatrixwarden")
-                rules = rr.curated_rules() + rr.list_saved(self.reports_dir) + rr.default_rules(cache)["rules"]
+                cfg = falco_deploy.load_settings(self.reports_dir)["applied"]
+                dflt = rr.default_rules(cache, sets=tuple(cfg["rule_sets"]))["rules"]
+                for r in dflt:
+                    r["enabled"] = r["enabled"] and r["name"] not in cfg["disabled"]
+                rules = rr.curated_rules() + rr.list_saved(self.reports_dir) + dflt
                 return _json(ops.mitre_coverage(rules, self._falco_status().get("state", "")))
             if action in ("agents", "agents-save"):
                 from ..core import agent_coverage as ac
@@ -453,7 +467,8 @@ class WebApp:
             if action == "falco-plan":
                 saved = [x["spec"] for x in rr.list_saved(self.reports_dir)] if data.get("include_rules", True) else []
                 return _json(falco_deploy.plan(self._falco_status(), rr.to_yaml(saved) if saved else "", data.get("namespace") or "falco",
-                                               data.get("context") or "", data.get("node_selector") or None, alerts=data.get("alerts")))
+                                               data.get("context") or "", data.get("node_selector") or None, alerts=data.get("alerts"),
+                                               settings=falco_deploy.load_settings(self.reports_dir)["want"]))
             if action in ("falco-deploy", "falco-remove"):
                 want = "deploy-falco" if action == "falco-deploy" else "remove-falco"
                 if not self.allow_scan:
@@ -472,7 +487,8 @@ class WebApp:
                         return _json({"error": "A pre-flight check failed; fix it first (see the checks)."}, 409)
                     saved = [x["spec"] for x in rr.list_saved(self.reports_dir)] if data.get("include_rules", True) else []
                     tmp = tempfile.mkdtemp(prefix="kmw-falco-")
-                    steps, stdin_map = falco_deploy.deploy_steps(st, rr.to_yaml(saved) if saved else "", ns, ctx, tmp, data.get("node_selector") or None, data.get("alerts"))
+                    steps, stdin_map = falco_deploy.deploy_steps(st, rr.to_yaml(saved) if saved else "", ns, ctx, tmp, data.get("node_selector") or None, data.get("alerts"),
+                                                                 settings=falco_deploy.load_settings(self.reports_dir)["want"])
                 else:
                     steps, stdin_map = falco_deploy.remove_steps(ns, ctx), {}
                 rid = self._deployer.start(action, steps, stdin_map)
@@ -500,6 +516,7 @@ class WebApp:
                     if run["state"] == "done" and run["kind"] == "falco-deploy" and not run.get("marked"):
                         run["marked"] = True
                         rr.mark_deployed(self.reports_dir, [x["name"] for x in rr.list_saved(self.reports_dir)])
+                        falco_deploy.mark_applied(self.reports_dir)
                 return _json(run)
         except (rr.RuleError, ValueError) as exc:
             return _json({"error": str(exc)}, 422)

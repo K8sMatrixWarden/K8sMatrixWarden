@@ -928,6 +928,7 @@ _CV_CSS = """
 .dp-f{display:flex;gap:.35rem;flex-wrap:wrap;margin:.6rem 0}.bd-chip.on{border-color:var(--accent);background:var(--sunken)}
 .dp-r{border-top:1px solid var(--bd)}.dp-rb{display:flex;gap:.5rem;align-items:center;width:100%;background:transparent;border:0;padding:.45rem .2rem;cursor:pointer;color:var(--fg);text-align:left;font:inherit}.dp-rb b{min-width:9rem;font-size:.84rem}.dp-rb small{flex:1;color:var(--muted);font-size:.74rem}
 .dp-d{padding:.2rem .4rem .6rem;font-size:.78rem;color:var(--muted)}.dp-d b{color:var(--fg)}.dp-res{margin-top:.6rem;max-height:14rem;overflow:auto}
+.rt-sw{flex:0 0 auto;width:34px;height:20px;border-radius:999px;border:1px solid var(--bd);background:var(--sunken);position:relative;cursor:pointer;padding:0;vertical-align:middle}.rt-sw i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:left .15s}.rt-sw.on{background:#1a7f37;border-color:#1a7f37}.rt-sw.on i{left:16px;background:#fff}.rt-sw:disabled{opacity:.55;cursor:default}
 .bd-sf{border:1px solid var(--bd,#d0d7de);border-left:3px solid #3b82f6;border-radius:10px;padding:.6rem .8rem;margin-bottom:.9rem}.bd-sf.bad{border-left-color:#d1242f}.bd-sf.ok{border-left-color:#1a7f37}.bd-sfh{display:flex;justify-content:space-between;align-items:center;margin-bottom:.3rem}.bd-sf small{display:block;color:var(--muted);font-size:.76rem}.bd-sfr{display:flex;gap:.5rem;align-items:flex-start;padding:.3rem 0;border-top:1px solid var(--bd,#d0d7de);font-size:.8rem}.bd-sfr>div{flex:1;min-width:0}.bd-sfr.ok span{color:#1a7f37}.bd-sfr.bad span{color:#d1242f}.bd-sfr.opt span{color:var(--muted)}
 .bd-gl{font-size:.66rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:.6rem .5rem .15rem;font-weight:700}.bd-none{color:var(--muted);font-size:.84rem;padding:.6rem .2rem}
 .bd-pal{display:grid;gap:.55rem}.bd-pg{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}.bd-pg>span{width:100%;font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
@@ -2244,7 +2245,7 @@ async function rtApi(action,body){ try{ const r=await fetch('/api/runtime-rules/
 function runtimeView(){ setTimeout(rtInit,0); return `<div id='rt-root'>${rtShell()}</div>`; }
 async function rtInit(){
   if(!RT.beh){ const b=await rtApi('behaviors'); if(b._ok) RT.beh=b; }
-  if(!RT.cat){ const c=await rtApi('catalog',{}); if(c._ok) RT.cat=c; }
+  if(!RT.cat){ const c=await rtApi('catalog',{defaults:true}); if(c._ok) RT.cat=c; }
   rtRefresh(); const s=await rtApi('falco-status'); if(s._ok||s.state){ RT.status=s; } rtRefresh();
 }
 function rtRefresh(){ const r=$('#rt-root'); if(r) r.innerHTML=rtShell(); }
@@ -2265,18 +2266,35 @@ function rtShell(){
   return head+body;
 }
 /* ---- Rules ---- */
+const rtCfg=()=>((RT.cat&&RT.cat.settings)||{want:{rule_sets:['stable'],disabled:[]},applied:{rule_sets:['stable'],disabled:[]}});
+const rtPending=()=>JSON.stringify(rtCfg().want)!==JSON.stringify(rtCfg().applied);
+function rtDefaultStatus(r){
+  const w=rtCfg().want, off=!r.will_be, live=RT.status&&RT.status.state==='healthy';
+  const sw=`<button type='button' class='rt-sw ${off?'':'on'}' role='switch' aria-checked='${!off}' title='${off?'Switched off. Takes effect when you redeploy.':'Switch off. Takes effect when you redeploy.'}' onclick='event.stopPropagation();rtToggleRule(${JSON.stringify(r.name).replace(/"/g,"&quot;")})'><i></i></button>`;
+  const state=off?"<span class='cv-st warn'>off</span>":(r.enabled&&live)?"<span class='cv-st ok'>in Falco</span>":"<span class='cv-st warn'>"+(live?'on after redeploy':'needs Falco')+"</span>";
+  return sw+' '+state;
+}
+function rtPendingBanner(){ return rtPending()?`<div class='bd-todo info'><div><b>Changes saved, not in Falco yet</b><small>Your rule switches take effect when Falco is redeployed.</small></div><button type='button' class='btn' onclick='rtTab("falco")'>Go to Falco</button></div>`:''; }
+async function rtSaveSettings(want){ const d=await rtApi('falco-settings',{set:want}); if(d._ok){ RT.cat=Object.assign(RT.cat||{},{settings:d}); await rtLoadDefaults(); RT.plan=null; rtRefresh(); rtPlan(); } else { RT.msg=d.error||'Could not save.'; rtRefresh(); } }
+function rtToggleSet(k){ const w=JSON.parse(JSON.stringify(rtCfg().want)); const i=w.rule_sets.indexOf(k); if(i<0) w.rule_sets.push(k); else w.rule_sets.splice(i,1); rtSaveSettings(w); }
+function rtToggleRule(name){ const w=JSON.parse(JSON.stringify(rtCfg().want)); const i=w.disabled.indexOf(name); if(i<0) w.disabled.push(name); else w.disabled.splice(i,1); rtSaveSettings(w); }
+function rtRuleSetsHTML(){
+  const w=rtCfg().want.rule_sets, row=(k,t,d,locked)=>`<div class='bd-fl'><button type='button' class='rt-sw ${w.includes(k)?'on':''}' role='switch' aria-checked='${w.includes(k)}' ${locked?'disabled':''} onclick='rtToggleSet("${k}")'><i></i></button><b>${t}</b><small>${d}</small></div>`;
+  return `<div class='panel'><h2>Which Falco rules to load</h2><p class='bd-note'>Falco loads only its stable rules unless you add more. The extra sets cover more attacker goals (Initial Access, Lateral Movement, Command and Control) but are less mature and can be noisier. Changes apply when you deploy.</p>
+    ${row('stable','Stable rules','Falco default. About 25 rules, always on.',true)}${row('incubating','Incubating rules','About 32 more rules. Maturing, mostly reliable.',false)}${row('sandbox','Sandbox rules','About 39 more rules. Experimental, expect noise.',false)}${rtPendingBanner()}</div>`;
+}
 function rtAll(){ const c=RT.cat||{curated:[],default:[],custom:[]}; return [...c.custom,...c.curated,...c.default]; }
 function rtRulesHTML(){
   if(!RT.cat) return `<div class='panel'><div class='cv-none'>Loading rules…</div></div>`;
   const all=rtAll(), kinds=[['all','All'],['curated','K8sMatrixWarden'],['default',"Falco's own"],['custom','Mine']];
   let rows=all.filter(r=>RT.filter==='all'||r.kind===RT.filter); if(RT.q){ const q=RT.q.toLowerCase(); rows=rows.filter(r=>[r.name,r.tactic,r.technique,r.watches,r.source].join(' ').toLowerCase().includes(q)); }
   const cnt=k=>k==='all'?all.length:all.filter(r=>r.kind===k).length;
-  const status=r=>r.kind==='curated'?"<span class='cv-st ok'>always on</span>":r.kind==='default'?(RT.status&&RT.status.state==='healthy'?"<span class='cv-st ok'>in Falco</span>":"<span class='cv-st warn'>needs Falco</span>")
+  const status=r=>r.kind==='curated'?"<span class='cv-st ok'>always on</span>":r.kind==='default'?rtDefaultStatus(r)
      :(r.deployed?(r.changed_since_deploy?"<span class='cv-st warn'>changed, redeploy</span>":"<span class='cv-st ok'>deployed</span>"):"<span class='cv-st warn'>saved, not deployed</span>");
   const dflt=(RT.cat.default||[]).length?'':`<div class='bd-todo info'><div><b>Falco's own rules are not loaded yet</b><small>${esc(RT.cat.default_error||'Load the reference list of the rules Falco ships with. It is the current upstream list and may differ slightly from your cluster version.')}</small></div><button class='bd-btn' type='button' onclick='rtLoadDefaults()'>Load Falco's default rules</button></div>`;
   return `<div class='panel'><div class='rt-bar'><div class='bd-sub'>${kinds.map(([k,l])=>`<button type='button' class='${RT.filter===k?'on':''}' onclick='RT.filter="${k}";rtRefresh()'>${l} (${cnt(k)})</button>`).join('')}</div>
       <button class='bd-btn' type='button' onclick='rtLoadStats()' title='Reads Falco&#39;s recent alerts from the cluster'>Load fire counts</button><button class='bd-btn' type='button' onclick='rtExport()'>Export my rules</button><button class='bd-btn' type='button' onclick='rtImport()'>Import rules</button>
-      <input class='cv-q' type='search' placeholder='Search rules, tactics, techniques…' value='${esc(RT.q)}' oninput='RT.q=this.value;rtRefresh();var i=$(".rt-bar .cv-q");if(i){i.focus();i.setSelectionRange(RT.q.length,RT.q.length);}'></div>${dflt}
+      <input class='cv-q' type='search' placeholder='Search rules, tactics, techniques…' value='${esc(RT.q)}' oninput='RT.q=this.value;rtRefresh();var i=$(".rt-bar .cv-q");if(i){i.focus();i.setSelectionRange(RT.q.length,RT.q.length);}'></div>${dflt}${rtPendingBanner()}
     <div class='cv-scroll'><table class='cv-t'><thead><tr><th>Rule</th><th>Engine</th><th>Detects</th><th>Priority</th><th>MITRE</th><th>Fired (24h)</th><th>Status</th></tr></thead><tbody>${rows.map(r=>`<tr tabindex='0' onclick='rtOpenRule("${esc(r.id)}")' onkeydown='if(event.key==="Enter")rtOpenRule("${esc(r.id)}")'><td><b>${esc(r.name)}</b></td><td>${esc(r.engine)}<small>${esc(r.source)}</small></td><td class='rt-w'>${esc((r.watches||'').slice(0,140))}</td><td>${esc(r.priority)}</td><td>${esc(r.tactic)}<small>${esc(r.technique)}</small></td><td>${RT.stats?((RT.stats.stats[r.name]||{}).fires??0):'-'}</td><td>${status(r)}</td></tr>`).join('')||`<tr><td colspan='7' class='cv-none'>Nothing matches.</td></tr>`}</tbody></table></div></div>`;
 }
 async function rtLoadStats(){ RT.msg='Reading alerts…'; const d=await rtApi('rule-stats',{hours:24}); if(d._ok){ RT.stats=d; RT.tuning=d.tuning||{}; RT.msg=''; } else RT.msg=d.error||'Could not read alerts.'; rtRefresh(); }
@@ -2423,7 +2441,7 @@ function rtFalcoHTML(){
         <label class='rt-l'>Only alerts at or above<select onchange='RT.alerts.min_priority=this.value;rtPlan()'>${['notice','warning','error','critical','alert','emergency'].map(p=>`<option ${RT.alerts.min_priority===p?'selected':''}>${p}</option>`).join('')}</select></label></div></details>
       <details class='bd-sec'><summary>The exact commands</summary><div class='cv-code'><button type='button' onclick='copyText(this.nextElementSibling.textContent);this.textContent="Copied"'>Copy</button><pre>${esc(cmds)}</pre></div></div></details>
       <details class='bd-sec'><summary>The settings it installs with (includes your saved rules)</summary><div class='cv-code'><pre>${esc(P.values)}</pre></div></details>${action}${rtRunHTML()}</div>`; }
-  return statusCard+deploy;
+  return statusCard+rtRuleSetsHTML()+deploy;
 }
 function rtRunHTML(){ const r=RT.run; if(!r) return ''; return `<div class='rt-run'><h3 class='bd-ph'>${r.state==='running'?'Working…':r.state==='done'?'Done':'Stopped'}</h3>${r.steps.map(s=>`<div class='bd-fl'><span class='cv-st ${s.status==='done'?'ok':s.status==='failed'?'bad':'warn'}'>${s.status}</span><b>${esc(s.title)}</b>${s.output&&s.status==='failed'?`<small class='rt-pre'>${esc(s.output)}</small>`:''}</div>`).join('')}${r.state==='failed'?`<div class='bd-note'>The install is rolled back automatically if Helm started it. Nothing is left half-deployed.</div>`:''}</div>`; }
 async function rtDeploy(){ RT.run={state:'running',steps:[{title:'Starting…',status:'running',output:''}]}; rtRefresh(); const r=await rtApi('falco-deploy',{confirm:'deploy-falco',alerts:RT.alerts.slack_webhook?RT.alerts:null}); if(!r._ok){ RT.run={state:'failed',steps:[{title:'Could not start',status:'failed',output:r.error||''}]}; rtRefresh(); return; } rtPoll(r.run); }

@@ -422,6 +422,22 @@ def _short_api_error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {first}" if first else type(exc).__name__
 
 
+def log_text(log) -> str:
+    """A pod log as real text. Some kubernetes-client / urllib3 combinations return bytes, or the
+    str() of bytes (the literal `b'...\\n...'`), which is one long line to every parser downstream."""
+    if isinstance(log, bytes):
+        return log.decode("utf-8", "replace")
+    if isinstance(log, str) and log[:2] in ("b'", 'b"'):
+        try:
+            import ast
+            value = ast.literal_eval(log)
+            if isinstance(value, bytes):
+                return value.decode("utf-8", "replace")
+        except (ValueError, SyntaxError):
+            pass
+    return log if isinstance(log, str) else str(log or "")
+
+
 class LiveEvidenceCollector(EvidenceCollector):
     """
     Reads the live cluster as raw camelCase JSON via the optional `kubernetes` client.
@@ -599,10 +615,11 @@ class LiveEvidenceCollector(EvidenceCollector):
         last_exc = None
         for container in ("falco", None):
             try:
-                return core.read_namespaced_pod_log(
+                log = core.read_namespaced_pod_log(
                     name, namespace, container=container, since_seconds=since_seconds,
                     tail_lines=tail_lines, timestamps=False,
                     _request_timeout=self._REQUEST_TIMEOUT)
+                return log_text(log)
             except Exception as exc:
                 last_exc = exc
                 if container == "falco" and _http_status(exc) == 400:
