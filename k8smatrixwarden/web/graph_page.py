@@ -31,28 +31,73 @@ def _first(text):
     return text.split(". ")[0].rstrip(".") + "."
 
 
+#: Workload rules that give a pod a way out to its node. Removing them is what breaks a
+#: "foothold -> this workload" route; the rest of a workload's rules are hardening.
+_ESCAPE_RULES = {"workload-privileged-container", "workload-hostpath-root", "workload-hostpath-writable",
+                 "workload-docker-socket", "workload-host-pid", "workload-host-ipc",
+                 "workload-host-network", "workload-dangerous-caps"}
+
+
 def _breaks(ids, p):
-    """Where this route can be cut, in path order. Each is a change an engineer can make; the
-    cheapest is usually the first (stop it being reachable) or the last (shrink what the
-    identity can do). Derived from the hops and the rules on the route, nothing invented."""
+    """Where this route can be cut, in path order, each marked `cut` (any one of them stops
+    the walk: exposure, identity, binding, or the workload's way out to its node) or not (worth
+    doing, but the attacker still gets through). Derived from the hops and the rules on the
+    route, nothing invented."""
     out, seen = [], set()
     rules = {x["rule_id"]: x["title"] for x in p["supporting_findings"]}
     for nid, kind, name in ids:
         if kind == "Service":
-            out.append({"at": nid, "do": "Stop exposing it: set the Service to ClusterIP, or add loadBalancerSourceRanges / an authenticating gateway."})
+            out.append({"at": nid, "cut": True, "do": "Stop exposing it: set the Service to ClusterIP, or add loadBalancerSourceRanges / an authenticating gateway."})
         elif kind == "Ingress":
-            out.append({"at": nid, "do": "Require TLS and authentication on the Ingress, or remove the route."})
+            out.append({"at": nid, "cut": True, "do": "Require TLS and authentication on the Ingress, or remove the route."})
         elif kind in ("Deployment", "StatefulSet", "DaemonSet", "CronJob", "Job", "Pod"):
+            esc = [t for r, t in rules.items() if r in _ESCAPE_RULES and r not in seen]
+            if esc:
+                seen.update(r for r in rules if r in _ESCAPE_RULES)
+                out.append({"at": nid, "cut": True,
+                            "do": f"Take away its host access ({', '.join(esc)}): one securityContext change, so a shell in it stays in the container."})
             for rid, title in rules.items():
                 if rid in seen or not fix_for(rid):
                     continue
                 seen.add(rid)
-                out.append({"at": nid, "do": f"{title}: {_first(fix_for(rid)['how'])}", "rule": rid})
+                out.append({"at": nid, "cut": False, "do": f"{title}: {_first(fix_for(rid)['how'])}", "rule": rid})
         elif kind == "ServiceAccount":
-            out.append({"at": nid, "do": "Give the workload its own ServiceAccount with no token mount unless it calls the API."})
+            out.append({"at": nid, "cut": True, "do": "Give the workload its own ServiceAccount with no token mount unless it calls the API."})
         elif kind in ("ClusterRoleBinding", "RoleBinding"):
-            out.append({"at": nid, "do": f"Remove or narrow binding '{name}': kubectl delete {kind.lower()} {name}"})
+            out.append({"at": nid, "cut": True, "do": f"Remove or narrow binding '{name}': kubectl delete {kind.lower()} {name}"})
     return out
+
+
+def _best_cuts(paths, limit=4):
+    """The changes that break the most routes. One binding or one exposed Service often sits
+    on many routes, and fixing it once is worth more than any route-by-route fix list."""
+    by = {}
+    for p in paths:
+        for b in p["breaks"]:
+            if b["cut"]:
+                c = by.setdefault((b["at"], b["do"]), {"at": b["at"], "do": b["do"], "routes": []})
+                if p["id"] not in c["routes"]:
+                    c["routes"].append(p["id"])
+    # two changes that break exactly the same routes (a ServiceAccount and its binding) are
+    # one choice with two ways to make it, not two entries
+    same = {}
+    for c in by.values():
+        key = tuple(sorted(c["routes"]))
+        if key in same:
+            if c["at"].startswith("id:") and not same[key]["at"].startswith("id:"):
+                c, same[key] = same[key], c      # the binding covers every pod using it: lead with it
+                same[key]["or"] = [c["do"], *c.get("or", [])]
+            else:
+                same[key].setdefault("or", []).append(c["do"])
+        else:
+            same[key] = c
+    cuts = list(same.values())
+    for c in cuts:
+        on = [paths[i] for i in c["routes"]]
+        c["live"] = sum(1 for p in on if p["live"])
+        c["internet"] = sum(1 for p in on if p["internet"])
+    cuts.sort(key=lambda c: (-c["live"], -len(c["routes"]), -c["internet"]))
+    return cuts[:limit]
 
 
 def build_graph(result) -> dict:
@@ -92,7 +137,7 @@ def build_graph(result) -> dict:
             factors.setdefault(nid, set()).add("no ingress policy")
 
     # ---- attack paths, mapped onto graph nodes ------------------------------------------
-    raw = resource_paths(result.findings, None, limit=200)
+    raw = resource_paths(result.findings, result.runtime, limit=200)
     ctrl_names = {s["node"] for p in raw for s in p["steps"] if s["node_type"] in _CONTROLLERS}
     paths, seen = [], set()
     for p in raw:
@@ -133,6 +178,10 @@ def build_graph(result) -> dict:
                       "severity": p["worst_severity"], "internet": p["internet_reachable"],
                       "issues": len(p["supporting_findings"]), "workload": wl,
                       "confidence": p.get("confidence", ""), "summary": p.get("summary", ""),
+                      # a pod on this route did what the route needs, and recently: being walked now
+                      "live": p.get("confidence") == "observed" and p.get("evidence_freshness") == "recent",
+                      "seen_days": min((e["age_days"] for e in p.get("runtime_evidence") or []
+                                        if e.get("age_days") is not None), default=None),
                       "entry": p["entry_point"]["kind"], "target": p["target"]["name"],
                       "target_detail": p["target"].get("detail", ""),
                       "breaks": _breaks(ids, p),
@@ -145,15 +194,16 @@ def build_graph(result) -> dict:
                                           ("ClusterRoleBinding", "RoleBinding")),
                       "worst": _worst(sevs)})
     rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
-    paths.sort(key=lambda x: (not x["internet"], rank.get(x["severity"], 9), -x["issues"]))
+    paths.sort(key=lambda x: (not x["live"], not x["internet"], rank.get(x["severity"], 9), -x["issues"]))
     for i, p in enumerate(paths):
         p["id"] = i
+    cuts = _best_cuts(paths)
 
     for nid, n in nodes.items():
         n["issues"] = len(issues.get(nid, []))
         n["worst"] = _worst([i["s"] for i in issues.get(nid, [])])
         n["factors"] = sorted(factors.get(nid, []))
-    return {"nodes": list(nodes.values()), "edges": edges, "issues": issues, "paths": paths,
+    return {"nodes": list(nodes.values()), "edges": edges, "issues": issues, "paths": paths, "cuts": cuts,
             "summary": topo.get("summary", {}), "notes": topo.get("notes", [])}
 
 
@@ -193,6 +243,7 @@ def graph_page(result, layout, topbar, css):
 </div>
 <div class='sg'>
   <section class='sg-main'>
+    <div class='sg-cuts' id='sg-cuts' aria-label='Changes that break the most routes'></div>
     <div class='sg-ptable' id='sg-paths' aria-label='Attack paths'></div>
     <div id='sg-chain' class='sg-chain' aria-live='polite'></div>
     <div id='sg-graph' role='img' aria-label='Security graph'></div>
@@ -245,6 +296,13 @@ GRAPH_CSS = """
 .sg-ptable tr.row{cursor:pointer}.sg-ptable tr.row:hover{background:var(--sunken)}.sg-ptable tr.row.on{background:var(--sunken);box-shadow:inset 3px 0 0 var(--accent)}
 .sg-ptable small{color:var(--muted)}
 .sg-brk{border-left:3px solid var(--low);background:var(--sunken);padding:.45rem .65rem;margin:.4rem 0;border-radius:0 8px 8px 0;font-size:.8rem;cursor:pointer}
+.sg-brk.soft{border-left-color:var(--bd)}.sg-hard{margin-top:.6rem}.sg-hard summary{cursor:pointer;font-size:.78rem;color:var(--muted)}.sg-seen{color:var(--muted);white-space:nowrap}
+.sg-cuts{margin:0 0 .7rem;border:1px solid var(--bd);border-radius:12px;background:var(--card);padding:.75rem .85rem}
+.sg-cuts-h{display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;margin-bottom:.5rem}.sg-cuts-h b{font-size:.9rem}.sg-cuts-h span{font-size:.78rem;color:var(--muted)}
+.sg-cut{display:flex;align-items:center;gap:.8rem;width:100%;text-align:left;font:inherit;color:inherit;background:var(--sunken);border:1px solid var(--bd);border-radius:10px;padding:.5rem .7rem;margin:.35rem 0;cursor:pointer}
+.sg-cut:hover,.sg-cut.on{border-color:var(--accent)}.sg-cut.on{box-shadow:inset 3px 0 0 var(--accent)}
+.sg-cut-n{flex:0 0 3.2rem;text-align:center;font-size:1.25rem;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}.sg-cut-n small{display:block;font-size:.62rem;font-weight:500;color:var(--muted);margin-top:.15rem}
+.sg-cut-t b{display:block;font-size:.82rem;font-weight:600}.sg-cut-t small{display:block;font-size:.74rem;color:var(--muted);margin-top:.15rem}
 .sg-brk b{display:block;font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.1rem}
 .sg-path{flex:0 0 auto;max-width:300px;text-align:left;border:1px solid var(--bd);border-left:4px solid var(--info);
  border-radius:10px;background:var(--card);color:var(--fg);padding:.55rem .7rem;cursor:pointer;font-size:.78rem}
@@ -472,14 +530,22 @@ window.addEventListener('load',function(){
   }
 
   const det0=document.getElementById('sg-detail');
+  const nodeName=id=>(G.nodes.find(x=>x.id===id)||{}).name||id;
+  function breaksHTML(p){
+    const b=p.breaks||[], cut=b.filter(x=>x.cut), hard=b.filter(x=>!x.cut);
+    const one=(x,i,cls)=>`<div class='sg-brk ${cls}' data-at="${eh(x.at)}"><b>${i+1}. at ${eh(nodeName(x.at))}</b>${eh(x.do)}</div>`;
+    return `<div class='k' style='margin-top:.9rem'>Breaks this route <small style='text-transform:none;letter-spacing:0'>(any one is enough)</small></div>`
+      +(cut.length?cut.map((x,i)=>one(x,i,'')).join(''):"<div class='sg-empty'>No single change stops this walk: the attacker is already in this pod. Harden it below.</div>")
+      +(hard.length?`<details class='sg-hard'><summary>Also harden (${hard.length}): worth doing, but the walk still works</summary>${hard.map((x,i)=>one(x,i,'soft')).join('')}</details>`:'');
+  }
   function pathDetail(p){
     if(!p){ det0.innerHTML="<div class='sg-empty'>Select a route above, or a node, to see its issues, risk factors and connections.</div>"; return; }
-    det0.innerHTML=`<div class='k'>${p.internet?'Internet-reachable route':'Route from a foothold'}${p.confidence?' · '+eh(p.confidence):''}</div>
+    det0.innerHTML=`<div class='k'>${p.internet?'Internet-reachable route':'Route from a foothold'}${p.live?' · <b style="color:var(--crit)">being walked now</b>':p.confidence==='observed'&&p.seen_days!=null?' · seen at runtime '+Math.round(p.seen_days)+' days ago':' · configuration only'}</div>
       <h2>${eh(p.title)}</h2>
       <div class='sg-chips'><span class='sg-chip hot'>${eh(p.severity)}</span><span class='sg-chip'>${p.issues} issue${p.issues===1?'':'s'}</span></div>
       <div class='k' style='margin-top:.6rem'>How it is walked</div>
       ${(p.steps||[]).map((st,i)=>`<div class='sg-iss' style='border-left-color:var(--accent)'><b>${i+1}. ${eh(st.t==='Internet'?'Internet':st.n)} <small style='display:inline'>${eh(st.t)}</small></b>${eh(st.why)}</div>`).join('')}
-      ${(p.breaks||[]).length?`<div class='k' style='margin-top:.9rem'>Cut this route</div>`+p.breaks.map((b,i)=>`<div class='sg-brk' data-at="${eh(b.at)}"><b>${i+1}. at ${eh((G.nodes.find(x=>x.id===b.at)||{}).name||b.at)}</b>${eh(b.do)}</div>`).join(''):''}
+      ${breaksHTML(p)}
       <div class='k' style='margin-top:.9rem'>Issues on this route</div>
       ${(p.findings||[]).map(f=>`<div class='sg-iss' style='border-left-color:${SEV[f.s]||'#6c757d'}'><b>${eh(f.t)}</b><small>${eh(f.s)} · ${eh(f.k)}</small></div>`).join('')||"<div class='sg-empty'>None recorded.</div>"}`;
   }
@@ -488,6 +554,9 @@ window.addEventListener('load',function(){
 
   // ---- attack paths ---------------------------------------------------------------------
   const pbox=document.getElementById('sg-paths');
+  // runtime on a route: a pod on it did what the route needs. Recent = being walked now.
+  const rtNote=p=>p.live?" <span class='sg-chip hot' title='Falco saw activity on a pod of this route recently'>Being walked now</span>"
+    :p.confidence==='observed'&&p.seen_days!=null?` <small class='sg-seen' title='Falco saw activity on a pod of this route; too old to call live'>seen ${Math.round(p.seen_days)} days ago</small>`:'';
   let activePath=null;
   function showPath(p){
     cy.elements().removeClass('hit dim');
@@ -503,13 +572,26 @@ window.addEventListener('load',function(){
     activePath=p; drawChain(p); pathDetail(p);
   }
   if(!G.paths.length) pbox.innerHTML="<span class='sg-empty'>No attack paths found in this scan.</span>";
+  const cbox=document.getElementById('sg-cuts'); let cutSel=null;
+  function cutFilter(c){
+    cutSel=c&&cutSel!==c?c:null; const on=cutSel?new Set(cutSel.routes):null;
+    pbox.querySelectorAll('tr.row').forEach(tr=>tr.style.display=!on||on.has(+tr.dataset.i)?'':'none');
+    cbox.querySelectorAll('.sg-cut').forEach((b,i)=>b.classList.toggle('on',G.cuts[i]===cutSel));
+    if(cutSel) showPath(G.paths[cutSel.routes[0]]);
+  }
+  if((G.cuts||[]).length){
+    cbox.innerHTML=`<div class='sg-cuts-h'><b>Cut these first</b><span>Each change breaks every route listed against it. Click one to see those routes.</span></div>`
+      +G.cuts.map((c,i)=>`<button type='button' class='sg-cut' data-i='${i}'><span class='sg-cut-n'>${c.routes.length}<small>route${c.routes.length===1?'':'s'}</small></span>
+        <span class='sg-cut-t'><b>${eh(c.do)}</b><small>at ${eh(nodeName(c.at))}${c.internet?` · ${c.internet} from the Internet`:''}${c.live?` · <span style='color:var(--crit)'>${c.live} being walked now</span>`:''}${(c.or||[]).length?` · or: ${eh(c.or.join(' / '))}`:''}</small></span></button>`).join('');
+    cbox.querySelectorAll('.sg-cut').forEach(b=>b.onclick=()=>cutFilter(G.cuts[+b.dataset.i]));
+  }
   if(G.paths.length){
     const rows=G.paths.map((p,ix)=>{
       const mini=p.nodes.map(id=>{const n=G.nodes.find(x=>x.id===id)||{};
         return `<img alt="" src="${svg(nodeColor(n),GL[n.type==='identity'?n.kind:n.type]||GL.workload)}">`}).join('<i style="color:var(--muted);font-style:normal">›</i>');
       return `<tr class='row' tabindex='0' data-i='${ix}'><td><span class='sev ${p.severity}'>${p.severity}</span></td>
         <td><div class='sg-mini'>${mini}</div><div><small></small></div></td>
-        <td>${p.internet?"<span class='sg-chip hot'>Internet</span>":"<span class='sg-chip'>needs foothold</span>"}</td>
+        <td>${p.internet?"<span class='sg-chip hot'>Internet</span>":"<span class='sg-chip'>needs foothold</span>"}${rtNote(p)}</td>
         <td><b>${eh(p.target)}</b></td><td>${p.issues}</td></tr>`}).join('');
     pbox.innerHTML=`<table><thead><tr><th>Severity</th><th>Route</th><th>Entry</th><th>Reaches</th><th>Issues</th></tr></thead><tbody>${rows}</tbody></table>`;
     pbox.querySelectorAll('tr.row').forEach(tr=>{const p=G.paths[+tr.dataset.i]; tr.querySelector('small').textContent=p.title;

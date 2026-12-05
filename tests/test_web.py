@@ -346,3 +346,21 @@ def test_issues_list_defaults_to_fix_first_and_folds_the_hardening_baseline():
     assert "isSort==='priority'?(a,b)=>fixFirst(a.w,b.w)*isDir" in shell
     assert "Harden pod defaults: closes" in shell and "const isBaseline=" in shell
     assert "no exposure found" in shell and "scoreWhy(r.w)" in shell
+
+
+def test_attack_paths_rank_cuts_across_routes_and_split_cuts_from_hardening():
+    """A change that breaks several routes is offered once, ahead of single-route fixes; a
+    ServiceAccount and its binding breaking the same routes are one choice, binding first;
+    workload hygiene on a route is hardening, not a cut."""
+    from k8smatrixwarden.web.graph_page import _best_cuts, _breaks
+    p = {"supporting_findings": [{"rule_id": "workload-run-as-root", "title": "Runs as root"},
+                                 {"rule_id": "workload-privileged-container", "title": "Privileged"}]}
+    ids = [("x/Deployment/w", "Deployment", "w"), ("x/ServiceAccount/default", "ServiceAccount", "default"),
+           ("id:ClusterRoleBinding:b", "ClusterRoleBinding", "b")]
+    br = _breaks(ids, p)
+    assert [b["cut"] for b in br if b["at"] == "x/Deployment/w"] == [True, False]   # host access, then root
+    paths = [{"id": i, "live": False, "internet": i == 2, "breaks": br if i < 2 else
+              [{"at": "x/Service/s", "do": "close it", "cut": True}]} for i in range(3)]
+    cuts = _best_cuts(paths)
+    assert cuts[0]["at"] == "id:ClusterRoleBinding:b" and cuts[0]["routes"] == [0, 1]
+    assert any("ServiceAccount" in o for o in cuts[0]["or"])
