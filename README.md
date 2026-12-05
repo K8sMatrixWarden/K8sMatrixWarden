@@ -52,7 +52,7 @@ from one model of how an attacker moves through your cluster.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/attack-paths.png" alt="Attack paths: Internet to workload, hop by hop, with how to cut the route"/><br/><sub><b>Attack paths.</b> Every hop is read off a real object, with the fix that cuts the route.</sub></td>
+<td width="50%"><img src="docs/screenshots/attack-paths.png" alt="Attack paths: ranked cuts, then each route hop by hop"/><br/><sub><b>Attack paths.</b> Every hop is read off a real object. The changes that cut the most routes come first, and live runtime activity is flagged.</sub></td>
 <td width="50%"><img src="docs/screenshots/cluster-profiles.png" alt="Cluster: workloads with risk flags, exposure and identity"/><br/><sub><b>Cluster profiles.</b> Workloads, identity, exposure and risk flags in one place, no CLI back and forth.</sub></td>
 </tr>
 <tr>
