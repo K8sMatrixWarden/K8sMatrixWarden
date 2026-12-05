@@ -172,7 +172,9 @@ def cmd_scan(a) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     from ..core.suppressions import discover as _discover_suppressions
-    suppressions, supp_problems = _discover_suppressions(a.reports_dir, a.suppressions)
+    suppressions, supp_problems = _discover_suppressions(
+        a.reports_dir, a.suppressions,
+        include_defaults=not getattr(a, "no_default_allowlist", False))
     for p in supp_problems:
         print(f"warning: {p}", file=sys.stderr)
     try:
@@ -624,6 +626,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--suppressions", action="append", default=[], metavar="FILE",
                    help="accepted-risk file (YAML/JSON); .k8smatrixwarden-ignore.yaml in the "
                         "current folder and the dashboard's own list are always used too")
+    s.add_argument("--no-default-allowlist", action="store_true",
+                   help="also report the host access that node-level system components (CNI, "
+                        "kube-proxy, CSI node drivers, Falco) need by design; by default it is "
+                        "listed under accepted risks")
     s.add_argument("--baseline", metavar="SCAN_ID_OR_JSON",
                    help="a previous scan; with --fail-on, only findings new since it can fail the run")
     s.add_argument("--comment-file", metavar="FILE",

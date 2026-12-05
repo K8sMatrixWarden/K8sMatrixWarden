@@ -200,7 +200,11 @@ class ReportingEngine:
         if len(issues) > top:
             out.append(f"\n … and {len(issues) - top} more.")
         if result.suppressed:
-            out.append(f"\n{len(result.suppressed)} finding(s) hidden as accepted risks.")
+            n_def = sum(1 for s in result.suppressed if s.get("default"))
+            out.append(f"\n{len(result.suppressed)} finding(s) hidden as accepted risks"
+                       + (f", {n_def} of them host access that system components (CNI, kube-proxy, "
+                          f"CSI, Falco) need by design; --no-default-allowlist shows them"
+                          if n_def else "") + ".")
         out.append("\nNext: `k8smatrixwarden web` to explore, `-o markdown` for a report, "
                    "`--fail-on HIGH` to gate CI, accepted risks in .k8smatrixwarden-ignore.yaml")
         return "\n".join(out)

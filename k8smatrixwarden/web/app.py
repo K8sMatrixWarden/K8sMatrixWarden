@@ -1158,9 +1158,11 @@ class WebApp:
             from ..agents.scanner import ScannerAgent
             request = ScanRequest(scope=scope, selector=selector, mode=ScanMode.SYNC)
             try:
+                from ..core.suppressions import system_defaults
                 result = ScannerAgent(self.p).scan(
                     request, collector, mode_label="mock" if mock else "live",
-                    name=scan_name)
+                    name=scan_name,
+                    suppressions=system_defaults() if data.get("default_allowlist", True) else None)
             except Exception as exc:
                 return _json({"error": f"Scan failed: {exc}"}, 400)
         finally:

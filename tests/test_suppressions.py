@@ -63,3 +63,28 @@ def test_slack_message_groups_by_owner_and_never_sends_without_https(tmp_path):
     assert "payments 1" in text and "infra" not in text and "Remove `privileged: true`" in text
     with pytest.raises(ValueError):
         send("http://insecure.example/hook", {"text": "x"})
+
+
+def _pod(rule, owner, ns="kube-system"):
+    f = _f(rule, name=f"{owner}-x7k2p", ns=ns, kind="Pod")
+    f.resource.owner_kind, f.resource.owner_name = "DaemonSet", owner
+    return f
+
+
+def test_default_allowlist_accepts_by_design_host_access_on_system_components_only():
+    from k8smatrixwarden.core.suppressions import system_defaults
+    findings = [_pod("workload-privileged-container", "aws-node"),
+                _pod("workload-docker-socket", "aws-node"),                 # not by design
+                _pod("workload-privileged-container", "aws-node", ns="shop"),  # look-alike
+                _pod("workload-host-pid", "falco", ns="falco")]
+    kept, rows, notes = apply(findings, system_defaults())
+    assert [r["rule"] for r in rows] == ["workload-privileged-container", "workload-host-pid"]
+    assert all(r["default"] and "by design" in r["reason"] for r in rows)
+    assert {(f.rule_id, f.resource.namespace) for f in kept} == {
+        ("workload-docker-socket", "kube-system"), ("workload-privileged-container", "shop")}
+    assert notes == []          # components you don't run are not "stale" suppressions
+
+
+def test_default_allowlist_can_be_turned_off(tmp_path):
+    assert any(s.get("_default") for s in discover(str(tmp_path))[0])
+    assert not any(s.get("_default") for s in discover(str(tmp_path), include_defaults=False)[0])
