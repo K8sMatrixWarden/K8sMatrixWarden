@@ -76,7 +76,7 @@ code,.mono{font-family:var(--mono);font-size:.9em}
 .tb-search:hover{border-color:var(--accent)}.tb-search kbd,.cp kbd{font-family:var(--mono);font-size:.7rem;border:1px solid var(--bd);border-radius:5px;padding:.05rem .35rem;background:var(--sunken)}
 .tb-chip{border:1px solid var(--bd);background:var(--card);border-radius:999px;padding:.35rem .75rem;font:inherit;font-size:.78rem;font-weight:650;cursor:pointer}
 .tb-chip.ok{color:var(--low);cursor:default}.tb-chip.warn{color:var(--med);border-color:color-mix(in srgb,var(--med) 40%,var(--bd))}.tb-chip.bad{color:var(--crit);border-color:var(--crit)}
-.tb-go{padding:.45rem 1rem}
+.tb-go{padding:.45rem 1rem}.tb-go.stale{background:var(--med);border-color:var(--med);color:#1a1300}
 .tb-detail{display:none;margin-top:.5rem;border:1px solid var(--bd);border-left:4px solid var(--med);border-radius:10px;background:var(--card);padding:.6rem .9rem;font-size:.82rem}
 .tb-detail.on{display:block}.tb-detail ul{margin:.2rem 0 .4rem;padding-left:1.1rem}.tb-detail p{margin:0;color:var(--muted)}
 .cp{position:fixed;inset:0;z-index:100;background:rgba(10,15,25,.45);display:none;align-items:flex-start;justify-content:center;padding-top:12vh}.cp.on{display:flex}
@@ -405,7 +405,7 @@ table.ft td b{font-weight:600}
 .impact>div{margin-bottom:.5rem}
 /* risk bars */
 .bar{display:flex;align-items:center;gap:.8rem;margin-bottom:.7rem}
-.barl{width:170px;font-size:.8rem;flex:0 0 auto;font-weight:550}
+.barl{width:170px;font-size:.8rem;flex:0 0 auto;font-weight:550}.barn{flex:0 0 7.5rem;display:flex;align-items:center;gap:.45rem;font-size:.8rem;font-variant-numeric:tabular-nums}.barn b{min-width:2.2em;text-align:right}button.bar .bart{height:10px}button.bar .barf{background:color-mix(in srgb,var(--accent) 70%,transparent)}
 .bart{flex:1;height:24px;background:var(--sunken);border-radius:7px;overflow:hidden;border:1px solid var(--bd)}
 .barf{height:100%;display:flex;align-items:center;justify-content:flex-end;padding-right:.6rem;color:#fff;
  font-size:.71rem;font-weight:650;white-space:nowrap;min-width:fit-content;border-radius:7px}
@@ -759,12 +759,13 @@ _MC_CSS = """
 .mc{display:grid;grid-template-columns:1fr 1.2fr 1.2fr 1fr;gap:.9rem;margin:1rem 0}
 button.mc-t{font:inherit;color:inherit;text-align:left;cursor:pointer;width:100%}button.mc-t:hover{border-color:var(--accent)}
 button.bar{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:.8rem;margin-bottom:.7rem;width:100%;cursor:pointer;border-radius:6px}button.bar:hover .barl{color:var(--accent)}button.bar:focus-visible,button.mc-t:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.ov-age{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:1rem 0 0;padding:.5rem .8rem;border:1px solid var(--bd);border-radius:10px;font-size:.84rem;color:var(--muted)}.ov-age b{color:var(--fg)}.ov-age.stale{border-color:var(--high);background:color-mix(in srgb,var(--high) 8%,transparent)}.ov-age .btn,.ov-age .b-ghost{margin-left:auto}
-.mc-now p{margin:.2rem 0 .5rem;font-size:.84rem;color:var(--muted)}.mc-now .mc-t{margin-bottom:.5rem}.mc-now .st-a{display:flex;gap:.4rem;flex-wrap:wrap}
+.ov-age{margin:1rem 0 0;font-size:.84rem;color:var(--muted)}.ov-age b{color:var(--fg)}.ov-age.stale{padding:.55rem .85rem;border:1px solid color-mix(in srgb,var(--med) 55%,transparent);border-left:3px solid var(--med);border-radius:10px;background:color-mix(in srgb,var(--med) 9%,transparent);color:var(--fg)}
+.mc-now p{margin:.7rem 0 .6rem;font-size:.82rem;color:var(--muted)}.mc-now .st-a{display:flex;gap:.4rem;flex-wrap:wrap}
 @media(max-width:1100px){.mc{grid-template-columns:1fr 1fr}}.mc-more2{margin-top:.7rem;font-size:.78rem}.mc-more2 a{color:var(--accent);text-decoration:none;font-weight:550}@media(max-width:620px){.mc{grid-template-columns:1fr}}
 .mc-c{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:1rem 1.1rem;min-width:0}
-.mc-c h3{font-size:.74rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 .6rem;font-weight:650}
-.mc-risk{text-align:center;border-top:3px solid var(--bd)}.mc-risk.crit{border-top-color:var(--crit)}.mc-risk.warn{border-top-color:var(--med)}.mc-risk.good{border-top-color:var(--low)}
+.mc-c h3{font-size:.9rem;font-weight:650;color:var(--fg);letter-spacing:-.01em;margin:.1rem 0 .8rem;display:flex;align-items:center;gap:.5rem;text-align:left}
+.mc-c h3::before{content:'';width:3px;height:.95em;background:var(--accent);border-radius:2px;flex:0 0 auto}
+.mc-risk{text-align:center}
 .dial{width:100%;max-width:210px;display:block;margin:0 auto}.dial .gn{font-size:34px;font-weight:750;fill:var(--fg)}.dial .gs{font-size:11px;fill:var(--muted)}
 .mc-rate{font-size:1.15rem;font-weight:750;margin-top:-.2rem}.mc-sub{font-size:.78rem;color:var(--muted);margin-top:.25rem}
 .mc-d .delta{margin-right:.3rem}
@@ -786,10 +787,10 @@ button.bar{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:.
 .ap{display:block;text-decoration:none;color:var(--fg);border:1px solid var(--bd);border-radius:12px;padding:.8rem .9rem;background:var(--sunken);transition:transform .12s,box-shadow .12s}
 .ap:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(16,24,40,.1)}
 .ap-h{display:flex;align-items:center;gap:.5rem;font-size:.78rem;color:var(--muted);margin-bottom:.7rem}.ap-h b{margin-left:auto;color:var(--fg)}
-.ap-c{display:flex;align-items:flex-start;gap:.15rem;overflow-x:auto;padding-bottom:.2rem}
-.ap-n{flex:0 0 auto;width:64px;text-align:center}.ap-n i{display:flex;width:34px;height:34px;margin:0 auto .25rem;border:2px solid var(--bd);border-radius:50%;
+.ap-c{display:flex;align-items:flex-start;gap:.1rem;padding-bottom:.2rem}
+.ap-n{flex:1 1 0;min-width:0;max-width:72px;text-align:center}.ap-n i{display:flex;width:34px;height:34px;margin:0 auto .25rem;border:2px solid var(--bd);border-radius:50%;
  align-items:center;justify-content:center;font-style:normal;background:var(--card);font-size:.95rem}
-.ap-n em{display:block;font-style:normal;font-size:.66rem;color:var(--muted);line-height:1.2;word-break:break-word}
+.ap-n em{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-style:normal;font-size:.66rem;color:var(--muted);line-height:1.2;hyphens:auto;overflow-wrap:break-word}.ap.wide{grid-column:span 2}@media(max-width:820px){.ap.wide{grid-column:auto}}
 .ap-a{align-self:flex-start;margin-top:.45rem;color:var(--muted)}
 """
 
@@ -1311,7 +1312,7 @@ function topBar(){
     <label class='tb-sel'><span>Scan</span><select id='rptpick' onchange='loadReport(this.value)' aria-label='Choose a scan'>${opts}</select></label>
     <span class='tb-meta'>${esc(D.scan.mode)} · ${esc(D.scan.scope)}</span>
     <button type='button' class='tb-search' onclick='cpOpen()' aria-label='Search'><span>Search issues, workloads, images…</span><kbd>Ctrl K</kbd></button>
-    ${health}<button type='button' class='btn tb-go' onclick="location.hash='#tasks'">Scan now</button></div>
+    ${health}${(daysAgo(D.scan.generated_at)??0)>ST_STALE_DAYS?`<button type='button' class='btn tb-go stale' onclick="location.hash='#tasks'" title='This scan is more than ${ST_STALE_DAYS} days old'>Scan again</button>`:`<button type='button' class='btn tb-go' onclick="location.hash='#tasks'">Scan now</button>`}</div>
     <div id='tb-detail' class='tb-detail ${tbOpen?'on':''}'>${w.length?`<ul>${w.slice(0,12).map(x=>`<li>${esc(x)}</li>`).join('')}${w.length>12?`<li>… ${w.length-12} more</li>`:''}</ul>
       <p>${bad?'Scores and the matrix are NOT evidence of a secure cluster. Fix the access problem and re-scan.':'Findings on the unreadable resource types are missing from this scan. Grant the scanner get/list on them, or ignore if you do not use them.'}</p>`:''}</div></div>`;
 }
@@ -1455,14 +1456,13 @@ function missionControl(delta){
   const segs=ORD.map(k=>({l:cap(k),n:bySev[k]||0,c:SEVHEX[k]}));
   const leg=segs.filter(x=>x.n).map(x=>`<li><i style='background:${x.c}'></i><span>${x.l}</span><b>${x.n}</b></li>`).join('');
   const nExp=(ex.internet_admin||0)+(ex.internet||0);
-  const tile=(n,l,cls,note,go)=>`<button type='button' class='mc-t ${cls||''}' onclick='${go}' title='Show these'><b>${n}</b><span>${l}</span>${note?`<small>${note}</small>`:''}</button>`;
+  const tile=(n,l,cls,note,go,tip)=>`<button type='button' class='mc-t ${cls||''}' onclick='${go}' title='${tip||l}: show them'><b>${n}</b><span>${l}</span>${note?`<small>${note}</small>`:''}</button>`;
   return `<div class='mc'>
     <section class='mc-c mc-risk ${rk}' aria-label='Risk score'>
       <h3>Risk score</h3>${gauge(s.cluster_risk,rc)}
       <div class='mc-rate' style='color:${rc}'>${esc(s.rating)}</div>
       <div class='mc-sub'>${delta.replace(/class='s'/,"class='mc-d'")}</div>
       ${D.runtime_risk&&D.runtime_risk.with_runtime>D.runtime_risk.stored?`<div class='mc-sub' title='Recomputed with live Falco evidence: confirmed issues ×${D.runtime_risk.multiplier}, runtime-only events added. The scan itself is unchanged.'><b style='color:var(--crit)'>${D.runtime_risk.stored} &rarr; ${D.runtime_risk.with_runtime}</b> with runtime</div>`:''}
-      <div class='mc-sub'>${s.total} resource findings · ${wi.length} issues to fix</div>
     </section>
     <section class='mc-c' aria-label='Issues by severity'>
       <h3>Issues by severity <span class='hint' title='One issue = one rule on one owning workload. The Findings tab lists every resource-level finding behind them.'>?</span></h3>
@@ -1471,10 +1471,10 @@ function missionControl(delta){
     <section class='mc-c' aria-label='Exposure'>
       <h3>Exposure <span class='hint' title='Pods an attacker can reach from outside the cluster, and what the identity they run as can do.'>?</span></h3>
       <div class='mc-tiles'>
-        ${tile(nExp,'Internet-reachable pods',nExp?'crit':'good','','ovCluster("pods","internet")')}
-        ${tile(ex.internet_admin||0,'… running as cluster-admin',(ex.internet_admin||0)?'crit':'good','','ovIssues(["exposed","admin"])')}
-        ${tile(wp.privileged||0,'Privileged pods',(wp.privileged||0)?'warn':'good',`of ${wp.total||0}`,'ovCluster("pods","priv")')}
-        ${tile(ex.admin||0,'Internal pods running as cluster-admin',(ex.admin||0)?'warn':'good',(ex.admin||0)?`via ${cvRows('identities').filter(r=>r.admin).length} admin account(s)`:'','ovCluster("identities","admin")')}
+        ${tile(nExp,'Internet-reachable',nExp?'crit':'good','pods','ovCluster("pods","internet")','Pods reachable from the Internet')}
+        ${tile(ex.internet_admin||0,'Reachable + admin',(ex.internet_admin||0)?'crit':'good','pods','ovIssues(["exposed","admin"])','Internet-reachable pods running as cluster-admin')}
+        ${tile(wp.privileged||0,'Privileged',(wp.privileged||0)?'warn':'good',`of ${wp.total||0} pods`,'ovCluster("pods","priv")','Privileged pods')}
+        ${tile(ex.admin||0,'Internal admin',(ex.admin||0)?'warn':'good',(ex.admin||0)?`pods, via ${cvRows('identities').filter(r=>r.admin).length} account(s)`:'pods','ovCluster("identities","admin")','Internal pods running as cluster-admin, and the admin accounts they use')}
       </div>
       <div class='mc-more2'><a href='/#cluster'>Privilege, network and node detail in Cluster &rarr;</a></div>
     </section>
@@ -1492,16 +1492,16 @@ function rightNow(){
     <div class='st-a'>${btn('Set up Falco',"location.hash='#runtime'",1)}${btn('Try with sample events','stDemo()')}</div></section>`;
   const d=daysAgo(rc.collected_at), old=d!=null&&d>ST_STALE_DAYS, live=(D.workload_issues||[]).filter(isLive).length;
   return `<section class='mc-c mc-now' aria-label='Right now'><h3>Right now${rc.demo?" <span class='hint' title='Sample events from the mock demo feed, not a real sensor.'>sample</span>":''}</h3>
-    <button type='button' class='mc-t ${live?'crit':'good'}' onclick='ovIssues(["runtime"])' title='Show issues with runtime evidence'><b>${live}</b><span>issue${live===1?'':'s'} exploited live</span></button>
-    <p>${c.total_alerts||0} Falco event(s) collected <b>${dayWords(d)}</b>${c.runtime_only?`; ${c.runtime_only} matched no known weakness`:''}.${old?` Too old to say what is happening now.`:''}</p>
+    <div class='mc-tiles'><button type='button' class='mc-t ${live?'crit':'good'}' onclick='ovIssues(["runtime"])' title='Issues with runtime evidence: show them'><b>${live}</b><span>Exploited live</span><small>issues</small></button>
+    <button type='button' class='mc-t ${c.runtime_only?'warn':'good'}' onclick='location.hash="#runtime"' title='Falco events that matched no known weakness: open Runtime'><b>${c.runtime_only||0}</b><span>Unexplained</span><small>events</small></button></div>
+    <p>${c.total_alerts||0} Falco event(s), collected <b>${dayWords(d)}</b>.${old?` Too old to say what is happening now.`:''}</p>
     <div class='st-a'>${btn(old?'Refresh from Falco':'Open Runtime',"location.hash='#runtime'",old)}</div></section>`;
 }
 /* How old the scan everything below is read from; past a week it asks for a fresh one. */
 function scanAge(){
   const d=daysAgo(D.scan.generated_at); if(d==null) return '';
   const stale=d>ST_STALE_DAYS;
-  return `<div class='ov-age ${stale?'stale':''}'><span>Scanned <b>${dayWords(d)}</b>${stale?`: more than ${ST_STALE_DAYS} days old, the cluster has probably changed since.`:'.'}</span>
-    <button type='button' class='${stale?'btn':'b-ghost'}' onclick="location.hash='#tasks'">${stale?'Scan again':'Run a new scan'}</button></div>`;
+  return `<div class='ov-age ${stale?'stale':''}'>${stale?'&#9888; ':''}Scanned <b>${dayWords(d)}</b>${stale?`: more than ${ST_STALE_DAYS} days old, so the cluster has probably changed. Use <b>Scan again</b> above before acting on it.`:'.'}</div>`;
 }
 /* Top attack paths, as the chain an attacker would walk. The server reports a route once per
    object Kubernetes generated (Deployment, ReplicaSet, Pod); a route is shown once. */
@@ -1510,16 +1510,17 @@ function attackCards(){
   if(!R.top.length) return '';
   const ICON={Internet:'&#127760;',Service:'&#9741;',Ingress:'&#10142;',ServiceAccount:'&#128100;',ClusterRole:'&#128737;',Capability:'&#128273;',
     Deployment:'&#9638;',Pod:'&#9638;',DaemonSet:'&#9638;',StatefulSet:'&#9638;',CronJob:'&#9638;',Job:'&#9638;'};
-  const card=p=>{const sev=p.severity;
+  // full rows on the 3-column grid: 5 cards → the first spans two; 4 → show 3
+  const top=R.top.length===4?R.top.slice(0,3):R.top, wide=top.length%3===2;
+  const card=(p,ix)=>{const sev=p.severity;
     const chain=p.steps.map(s=>`<span class='ap-n' title='${esc(s.t)}: ${esc(s.n)}'><i style='border-color:${s.t==='Internet'?SEVHEX.HIGH:'var(--bd)'}'>${ICON[s.t]||'&#9679;'}</i><em>${esc(s.t==='Internet'?'Internet':s.n)}</em></span>`).join("<span class='ap-a'>&rsaquo;</span>");
-    return `<a class='ap' href='/graph?scan_id=${encodeURIComponent(D.scan.scan_id)}&path=${p.id??''}' style='border-top:3px solid ${SEVHEX[sev]||'#6c757d'}' title='Open this route'>
+    return `<a class='ap ${wide&&!ix?'wide':''}' href='/graph?scan_id=${encodeURIComponent(D.scan.scan_id)}&path=${p.id??''}' style='border-top:3px solid ${SEVHEX[sev]||'#6c757d'}' title='Open this route'>
       <div class='ap-h'><span class='sev ${sev}'>${sev}</span><span>${p.internet?'Internet-reachable':'Needs a foothold'}</span><b>${p.issues} issue${p.issues===1?'':'s'}</b></div>
       <div class='ap-c'>${chain}</div></a>`};
   return `<div class='panel' style='margin-top:1rem'><h2>Top attack paths
     <a class='mc-more' href='/graph?scan_id=${encodeURIComponent(D.scan.scan_id)}'>All ${R.total} routes &rarr;</a></h2>
-    <div class='ap-grid'>${R.top.map(card).join('')}</div>
-    ${R.foothold?`<div class='fm' style='margin-top:.6rem'>+${R.foothold} more route${R.foothold===1?'':'s'} that start from an already-compromised pod (one step to its own identity); <a href='/graph?scan_id=${encodeURIComponent(D.scan.scan_id)}'>see them all</a>.</div>`:''}
-    <div class='fm' style='margin-top:.6rem'>${R.total} routes found, ${R.internet} reachable from the Internet; each hop is read off a real Service, binding or role.</div></div>`;
+    <div class='ap-grid'>${top.map(card).join('')}</div>
+    <div class='fm' style='margin-top:.7rem'>${R.total} routes, ${R.internet} reachable from the Internet${R.foothold?`; ${R.foothold} more start from an already-compromised pod`:''}. Every hop is read off a real Service, binding or role.</div></div>`;
 }
 function agg(){ return D.aggregation||{}; }
 const HEALTH_LABEL={healthy:'Operational',converging:'Converging',degraded:'Degraded',
@@ -1528,7 +1529,7 @@ function overview(){
   return `${healthNote()}${scanAge()}${hero()}
   <div class='grid2'>
     <div class='panel'><h2>Fix these first</h2>${priorityList()}</div>
-    <div class='panel'><h2>Where the risk sits</h2>${domainBars()}</div>
+    <div class='panel' style='align-self:start'><h2>Where the risk sits</h2>${domainBars()}</div>
   </div>${scanOk()?attackCards():''}`;
 }
 /* Issues: what to fix, with the arithmetic behind the score one click away rather than on the
@@ -2071,11 +2072,10 @@ function priorityList(){
   const top=[...(D.workload_issues||[])].sort(fixFirst)
     .filter(w=>isLive(w)||w.severity==='CRITICAL'||w.severity==='HIGH').slice(0,6);
   if(!top.length) return "<div class='fm'>No Critical or High severity issues.</div>";
-  return top.map(w=>`<a class='findlink fl2' href='javascript:openIssueByGroup("${esc(w.aggregation_group)}")' title='Why it matters and how to fix it'
-      style='border-left:3px solid var(--${w.severity.toLowerCase()})'>
+  return top.map(w=>`<a class='findlink fl2' href='javascript:openIssueByGroup("${esc(w.aggregation_group)}")' title='Why it matters and how to fix it'>
     <span class='sev ${w.severity}'>${w.severity}</span>
     <span class='fl-m'><b>${esc(w.title)}</b>${isLive(w)?' '+rtBadge(w):''}<small>${esc(w.workload)}${w.namespace?' · '+esc(w.namespace):''}</small></span>
-    <span class='fl-s'>${(w.score||0).toFixed(0)}</span><span class='fl-go'>&rsaquo;</span></a>`).join('')
+    <span class='fl-s' title='Priority score: severity × exploitability × blast radius × reachability'>${(w.score||0).toFixed(0)}<small style='display:block;font-weight:500;font-size:.62rem'>score</small></span><span class='fl-go'>&rsaquo;</span></a>`).join('')
     + `<div class='fm' style='margin-top:.6rem'><a href='#issues'>See all ${(D.workload_issues||[]).length} issues &rarr;</a></div>`;
 }
 function domainBars(){
@@ -2085,7 +2085,7 @@ function domainBars(){
   const mx=Math.max(...rows.map(r=>r.n),1);
   return rows.map(r=>{const worst=SEV[SEV.length-r.w];
     return `<button type='button' class='bar' onclick='ovIssues([],"${esc(r.k)}")' title='Show these issues'><div class='barl'>${esc(domainName(r.k))}</div><div class='bart'>
-    <div class='barf' style='width:${Math.max(r.n/mx*100,14)}%;background:var(--${SEVVAR[worst]||'info'})'>${r.n} issue${r.n===1?'':'s'} · ${worst}</div></div></button>`}).join('');
+    <div class='barf' style='width:${Math.max(r.n/mx*100,3)}%'></div></div><span class='barn'><b>${r.n}</b><span class='sev ${worst}'>${worst}</span></span></button>`}).join('');
 }
 function trendBars(){
   const t=(D.trend||[]).filter(p=>typeof p[1]==='number');
