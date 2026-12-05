@@ -547,6 +547,7 @@ window.addEventListener('load',function(){
     .observe(document.documentElement,{attributes:true});
   // a big cluster would take a force layout minutes; start in flow mode past this size
   if(G.nodes.length>600){ setMode('flow'); } else { apply(); runLayout(); }
-  if(G.paths.length) showPath(G.paths[0]);
+  if(G.paths.length){ const pick=G.paths[+new URLSearchParams(location.search).get('path')]||G.paths[0];
+    showPath(pick); const tr=pbox.querySelector(`tr.row[data-i='${G.paths.indexOf(pick)}']`); if(tr&&pick!==G.paths[0]) tr.scrollIntoView({block:'nearest'}); }
 });
 """

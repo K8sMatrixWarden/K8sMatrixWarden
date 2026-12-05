@@ -309,7 +309,7 @@ python --version
 **Supported versions: 3.10 through 3.14.** The 3.10 floor is imposed by the optional
 extras, not by the engine. **Python 3.11 or 3.12 is recommended for production use**,
 because every optional extra has shipped prebuilt packages for those versions for years.
-The full test suite of 980 tests passes on both 3.11 and 3.14.
+The full test suite of 981 tests passes on both 3.11 and 3.14.
 
 ### 4.2 Optional, by capability
 
@@ -2057,7 +2057,7 @@ The policy lives in `core/explain.py` as `CONFIDENCE_POLICY` and is enforced by
 |---|---|
 | `K8sMatrixWarden-doc.html` | Complete technical reference. One self-contained searchable page covering architecture and design decisions, risk-scoring mathematics, all 7 shard rule catalogs, MITRE, OWASP and CIS coverage, the full CLI flag reference, configuration, live cluster setup, the runtime correlation layer, known limitations, and troubleshooting. |
 | `README.md` | Feature overview and product positioning |
-| `python -m tests.run_tests` | The full test suite, 980 tests, no external test framework required |
+| `python -m tests.run_tests` | The full test suite, 981 tests, no external test framework required |
 
 
 ## Everyday use: check, accept risks, tell the team

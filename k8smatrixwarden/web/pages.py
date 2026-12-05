@@ -756,7 +756,11 @@ def topology_page(result: ScanResult) -> str:
 
 
 _MC_CSS = """
-.mc{display:grid;grid-template-columns:1fr 1.3fr 1.3fr;gap:.9rem;margin:1rem 0}
+.mc{display:grid;grid-template-columns:1fr 1.2fr 1.2fr 1fr;gap:.9rem;margin:1rem 0}
+button.mc-t{font:inherit;color:inherit;text-align:left;cursor:pointer;width:100%}button.mc-t:hover{border-color:var(--accent)}
+button.bar{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:.8rem;margin-bottom:.7rem;width:100%;cursor:pointer;border-radius:6px}button.bar:hover .barl{color:var(--accent)}button.bar:focus-visible,button.mc-t:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ov-age{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:1rem 0 0;padding:.5rem .8rem;border:1px solid var(--bd);border-radius:10px;font-size:.84rem;color:var(--muted)}.ov-age b{color:var(--fg)}.ov-age.stale{border-color:var(--high);background:color-mix(in srgb,var(--high) 8%,transparent)}.ov-age .btn,.ov-age .b-ghost{margin-left:auto}
+.mc-now p{margin:.2rem 0 .5rem;font-size:.84rem;color:var(--muted)}.mc-now .mc-t{margin-bottom:.5rem}.mc-now .st-a{display:flex;gap:.4rem;flex-wrap:wrap}
 @media(max-width:1100px){.mc{grid-template-columns:1fr 1fr}}.mc-more2{margin-top:.7rem;font-size:.78rem}.mc-more2 a{color:var(--accent);text-decoration:none;font-weight:550}@media(max-width:620px){.mc{grid-template-columns:1fr}}
 .mc-c{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:1rem 1.1rem;min-width:0}
 .mc-c h3{font-size:.74rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 .6rem;font-weight:650}
@@ -1451,7 +1455,7 @@ function missionControl(delta){
   const segs=ORD.map(k=>({l:cap(k),n:bySev[k]||0,c:SEVHEX[k]}));
   const leg=segs.filter(x=>x.n).map(x=>`<li><i style='background:${x.c}'></i><span>${x.l}</span><b>${x.n}</b></li>`).join('');
   const nExp=(ex.internet_admin||0)+(ex.internet||0);
-  const tile=(n,l,cls,note)=>`<div class='mc-t ${cls||''}'><b>${n}</b><span>${l}</span>${note?`<small>${note}</small>`:''}</div>`;
+  const tile=(n,l,cls,note,go)=>`<button type='button' class='mc-t ${cls||''}' onclick='${go}' title='Show these'><b>${n}</b><span>${l}</span>${note?`<small>${note}</small>`:''}</button>`;
   return `<div class='mc'>
     <section class='mc-c mc-risk ${rk}' aria-label='Risk score'>
       <h3>Risk score</h3>${gauge(s.cluster_risk,rc)}
@@ -1467,14 +1471,37 @@ function missionControl(delta){
     <section class='mc-c' aria-label='Exposure'>
       <h3>Exposure <span class='hint' title='Pods an attacker can reach from outside the cluster, and what the identity they run as can do.'>?</span></h3>
       <div class='mc-tiles'>
-        ${tile(nExp,'Internet-reachable pods',nExp?'crit':'good')}
-        ${tile(ex.internet_admin||0,'… running as cluster-admin',(ex.internet_admin||0)?'crit':'good')}
-        ${tile(wp.privileged||0,'Privileged pods',(wp.privileged||0)?'warn':'good',`of ${wp.total||0}`)}
-        ${tile(ex.admin||0,'Cluster-admin identities',(ex.admin||0)?'warn':'good')}
+        ${tile(nExp,'Internet-reachable pods',nExp?'crit':'good','','ovCluster("pods","internet")')}
+        ${tile(ex.internet_admin||0,'… running as cluster-admin',(ex.internet_admin||0)?'crit':'good','','ovIssues(["exposed","admin"])')}
+        ${tile(wp.privileged||0,'Privileged pods',(wp.privileged||0)?'warn':'good',`of ${wp.total||0}`,'ovCluster("pods","priv")')}
+        ${tile(ex.admin||0,'Cluster-admin identities',(ex.admin||0)?'warn':'good','','ovCluster("identities","admin")')}
       </div>
       <div class='mc-more2'><a href='/#cluster'>Privilege, network and node detail in Cluster &rarr;</a></div>
     </section>
+    ${rightNow()}
   </div>`;
+}
+/* "Is anyone exploiting it right now?", from the runtime block re-aged against today. */
+function daysAgo(ts){ const t=Date.parse(ts); return isNaN(t)?null:Math.round((Date.now()-t)/86400000); }
+function dayWords(d){ return d==null?'':d<1?'today':d===1?'yesterday':`${d} days ago`; }
+function rightNow(){
+  const rc=D.runtime_correlation, c=rc&&rc.correlation;
+  const btn=(l,js,p)=>`<button type='button' class='${p?'btn':'b-ghost'}' onclick='${js}'>${l}</button>`;
+  if(!c) return `<section class='mc-c mc-now' aria-label='Right now'><h3>Right now</h3>
+    <p>No runtime events for this scan. The scan shows what <i>could</i> be attacked; Falco shows what <i>is</i> happening.</p>
+    <div class='st-a'>${btn('Set up Falco',"location.hash='#runtime'",1)}${btn('Try with sample events','stDemo()')}</div></section>`;
+  const d=daysAgo(rc.collected_at), old=d!=null&&d>ST_STALE_DAYS, live=(D.workload_issues||[]).filter(isLive).length;
+  return `<section class='mc-c mc-now' aria-label='Right now'><h3>Right now${rc.demo?" <span class='hint' title='Sample events from the mock demo feed, not a real sensor.'>sample</span>":''}</h3>
+    <button type='button' class='mc-t ${live?'crit':'good'}' onclick='ovIssues(["runtime"])' title='Show issues with runtime evidence'><b>${live}</b><span>issue${live===1?'':'s'} exploited live</span></button>
+    <p>${c.total_alerts||0} Falco event(s) collected <b>${dayWords(d)}</b>${c.runtime_only?`; ${c.runtime_only} matched no known weakness`:''}.${old?` Too old to say what is happening now.`:''}</p>
+    <div class='st-a'>${btn(old?'Refresh from Falco':'Open Runtime',"location.hash='#runtime'",old)}</div></section>`;
+}
+/* How old the scan everything below is read from; past a week it asks for a fresh one. */
+function scanAge(){
+  const d=daysAgo(D.scan.generated_at); if(d==null) return '';
+  const stale=d>ST_STALE_DAYS;
+  return `<div class='ov-age ${stale?'stale':''}'><span>Scanned <b>${dayWords(d)}</b>${stale?`: more than ${ST_STALE_DAYS} days old, the cluster has probably changed since.`:'.'}</span>
+    <button type='button' class='${stale?'btn':'b-ghost'}' onclick="location.hash='#tasks'">${stale?'Scan again':'Run a new scan'}</button></div>`;
 }
 /* Top attack paths, as the chain an attacker would walk. The server reports a route once per
    object Kubernetes generated (Deployment, ReplicaSet, Pod); a route is shown once. */
@@ -1485,19 +1512,20 @@ function attackCards(){
     Deployment:'&#9638;',Pod:'&#9638;',DaemonSet:'&#9638;',StatefulSet:'&#9638;',CronJob:'&#9638;',Job:'&#9638;'};
   const card=p=>{const sev=p.severity;
     const chain=p.steps.map(s=>`<span class='ap-n' title='${esc(s.t)}: ${esc(s.n)}'><i style='border-color:${s.t==='Internet'?SEVHEX.HIGH:'var(--bd)'}'>${ICON[s.t]||'&#9679;'}</i><em>${esc(s.t==='Internet'?'Internet':s.n)}</em></span>`).join("<span class='ap-a'>&rsaquo;</span>");
-    return `<a class='ap' href='/graph?scan_id=${encodeURIComponent(D.scan.scan_id)}' style='border-top:3px solid ${SEVHEX[sev]||'#6c757d'}' title='Open attack paths'>
+    return `<a class='ap' href='/graph?scan_id=${encodeURIComponent(D.scan.scan_id)}&path=${p.id??''}' style='border-top:3px solid ${SEVHEX[sev]||'#6c757d'}' title='Open this route'>
       <div class='ap-h'><span class='sev ${sev}'>${sev}</span><span>${p.internet?'Internet-reachable':'Needs a foothold'}</span><b>${p.issues} issue${p.issues===1?'':'s'}</b></div>
       <div class='ap-c'>${chain}</div></a>`};
   return `<div class='panel' style='margin-top:1rem'><h2>Top attack paths
     <a class='mc-more' href='/graph?scan_id=${encodeURIComponent(D.scan.scan_id)}'>All ${R.total} routes &rarr;</a></h2>
     <div class='ap-grid'>${R.top.map(card).join('')}</div>
+    ${R.foothold?`<div class='fm' style='margin-top:.6rem'>+${R.foothold} more route${R.foothold===1?'':'s'} that start from an already-compromised pod (one step to its own identity); <a href='/graph?scan_id=${encodeURIComponent(D.scan.scan_id)}'>see them all</a>.</div>`:''}
     <div class='fm' style='margin-top:.6rem'>${R.total} routes found, ${R.internet} reachable from the Internet; each hop is read off a real Service, binding or role.</div></div>`;
 }
 function agg(){ return D.aggregation||{}; }
 const HEALTH_LABEL={healthy:'Operational',converging:'Converging',degraded:'Degraded',
                     partial:'Partially reported',unknown:'Not reported'};
 function overview(){
-  return `${healthNote()}${hero()}
+  return `${healthNote()}${scanAge()}${hero()}
   <div class='grid2'>
     <div class='panel'><h2>Fix these first</h2>${priorityList()}</div>
     <div class='panel'><h2>Where the risk sits</h2>${domainBars()}</div>
@@ -1551,8 +1579,8 @@ const CV={
     ['Desired replicas',r.desired],['Restarts',r.restarts],['Images',(r.images||[]).map(i=>`<code>${esc(i)}</code>`).join('<br>')],
     ['Service account',r.sa],['Pod IPs',(r.ips||[]).join(', ')],['Ingress policy',r.ingress_policy],['Managed by',r.managed_by],['Created',ago(r.created)&&ago(r.created)+' ago']]},
  pods:{title:'Pods',hint:'Every pod, with where it runs, what it can do, and how it is wired to the network.',
-  filters:[['','All'],['problems','Failing'],['privileged','Privileged or host access'],['internet','Internet-exposed'],['openeg','Open outbound']],
-  match:(r,f)=>f==='problems'?!!r.problem||r.phase==='Failed'||r.phase==='Pending':f==='privileged'?(r.flags||[]).some(x=>HOT_FLAGS.has(x)):f==='internet'?r.internet:f==='openeg'?['unrestricted','allow-all'].includes(r.egress_policy):true,
+  filters:[['','All'],['problems','Failing'],['priv','Privileged'],['privileged','Privileged or host access'],['internet','Internet-exposed'],['openeg','Open outbound']],
+  match:(r,f)=>f==='problems'?!!r.problem||r.phase==='Failed'||r.phase==='Pending':f==='priv'?(r.flags||[]).includes('privileged'):f==='privileged'?(r.flags||[]).some(x=>HOT_FLAGS.has(x)):f==='internet'?r.internet:f==='openeg'?['unrestricted','allow-all'].includes(r.egress_policy):true,
   text:r=>[r.name,r.namespace,r.workload,r.node,r.ip,...(r.containers||[]).map(c=>c.image)].join(' '),
   cols:[['Pod',r=>`<b>${esc(r.name)}</b><small>${esc(r.namespace||'-')}</small>`,r=>r.name],
         ['State',r=>r.problem?`<span class='cv-st bad'>${esc(r.problem)}</span>`:`<span class='cv-st ${r.phase==='Running'||r.phase==='Succeeded'?'ok':'warn'}'>${esc(r.phase)}</span>`,r=>r.problem?0:1],
@@ -1783,6 +1811,9 @@ function pfRender(){
   drawerOpen(`<div class='pf'>${bc}<div class='cv-dk'>${esc(kind)}${r.namespace&&cur.k!=='namespace'?' &middot; '+esc(r.namespace):''}</div><h3>${esc(nm(r))}</h3>${fn(r)}</div>`);
   const d=$('#drawer'); if(d) d.scrollTop=0;
 }
+/* Overview tiles and bars open the list behind their number, every other filter cleared. */
+function ovIssues(flags,dom){ isOwn=''; isQ=''; isNs=''; isDom=dom||''; isTac=''; isGroup=''; isSev.clear(); isFlags.clear(); flags.forEach(f=>isFlags.add(f)); drawerClose(); location.hash='#issues'; const v=$('#v-findings'); if(v){ v.innerHTML=issuesView(); isRefresh(); } }
+function ovCluster(sec,f){ cvSec=sec; cvFilter=f; cvQ=''; cvSort=null; drawerClose(); location.hash='#cluster'; if($('#cv-body')) cvRefresh(); }
 function cvToIssues(name){ isQ=name.toLowerCase(); isNs=''; isDom=''; isTac=''; isFlags.clear(); isSev.clear(); drawerClose(); location.hash='#issues'; const v=$('#v-findings'); if(v) v.innerHTML=issuesView(); isRefresh(); }
 function cvRefresh(){ $('#cv-tiles').innerHTML=cvTiles(); $('#cv-body').innerHTML=cvTable(); }
 function cvGo(sec,filter){ cvSec=sec; cvFilter=filter||''; cvQ=''; cvSort=null; cvClose(); cvRefresh(); const b=$('#cv-body'); if(b) b.scrollIntoView({behavior:'smooth',block:'start'}); }
@@ -2053,8 +2084,8 @@ function domainBars(){
     .sort((a,b)=>b.w-a.w||b.n-a.n);
   const mx=Math.max(...rows.map(r=>r.n),1);
   return rows.map(r=>{const worst=SEV[SEV.length-r.w];
-    return `<div class='bar'><div class='barl'>${esc(domainName(r.k))}</div><div class='bart'>
-    <div class='barf' style='width:${Math.max(r.n/mx*100,14)}%;background:var(--${SEVVAR[worst]||'info'})'>${r.n} issue${r.n===1?'':'s'} · ${worst}</div></div></div>`}).join('');
+    return `<button type='button' class='bar' onclick='ovIssues([],"${esc(r.k)}")' title='Show these issues'><div class='barl'>${esc(domainName(r.k))}</div><div class='bart'>
+    <div class='barf' style='width:${Math.max(r.n/mx*100,14)}%;background:var(--${SEVVAR[worst]||'info'})'>${r.n} issue${r.n===1?'':'s'} · ${worst}</div></div></button>`}).join('');
 }
 function trendBars(){
   const t=(D.trend||[]).filter(p=>typeof p[1]==='number');

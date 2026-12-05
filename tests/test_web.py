@@ -316,3 +316,22 @@ def test_dashboard_scan_applies_risks_accepted_on_the_dashboard():
                for s in data["scan"]["suppressed"])
     assert not any(f["rule_id"] == rule for f in data["findings"])
     assert any(s.get("default") for s in data["scan"]["suppressed"])     # allowlist too
+
+
+def test_overview_routes_list_entry_routes_and_count_foothold_hops(monkeypatch):
+    """A one-step "compromised pod → its own identity" route is counted, not listed, so the
+    Overview cards show the routes that start outside; each card keeps its graph-page id."""
+    from k8smatrixwarden.web import graph_page
+    from k8smatrixwarden.web.app import WebApp
+    step = lambda t, n: {"t": t, "n": n}
+    paths = [{"id": 0, "internet": True, "severity": "HIGH", "issues": 3, "title": "", "target": "x",
+              "steps": [step("Internet", ""), step("Service", "s"), step("Pod", "p")]},
+             {"id": 1, "internet": False, "severity": "HIGH", "issues": 2, "title": "", "target": "x",
+              "steps": [step("Pod", "p"), step("ServiceAccount", "sa"), step("ClusterRoleBinding", "b")]},
+             {"id": 2, "internet": False, "severity": "HIGH", "issues": 2, "title": "", "target": "x",
+              "steps": [step("Pod", "p"), step("ServiceAccount", "sa"), step("ClusterRole", "admin")]}]
+    monkeypatch.setattr(graph_page, "build_graph", lambda r: {"paths": paths})
+    out = WebApp._routes(None)
+    assert out["foothold"] == 1 and [p["id"] for p in out["top"]] == [0, 2]
+    paths[:] = paths[1:2]                       # nothing but foothold routes: still show them
+    assert WebApp._routes(None)["foothold"] == 0 and len(WebApp._routes(None)["top"]) == 1

@@ -1114,11 +1114,18 @@ class WebApp:
         page so the two can never disagree about how many routes there are."""
         from .graph_page import build_graph
         paths = build_graph(result)["paths"]
+
+        def hops(p):
+            return [s for s in p["steps"] if s["t"] not in ("ClusterRoleBinding", "RoleBinding")]
+        # "compromised pod → its own service account" is one step for an attacker who is already
+        # in: true, but it crowds out the routes that start from outside. Count those, don't list.
+        trivial = [p for p in paths if not p["internet"] and len(hops(p)) <= 2]
+        shown = [p for p in paths if p not in trivial] or paths
         return {"total": len(paths), "internet": sum(1 for p in paths if p["internet"]),
-                "top": [{"severity": p["severity"], "internet": p["internet"], "issues": p["issues"],
-                         "title": p["title"], "target": p["target"],
-                         "steps": [s for s in p["steps"] if s["t"] not in ("ClusterRoleBinding", "RoleBinding")]}
-                        for p in paths[:6]]}
+                "foothold": len(trivial) if shown is not paths else 0,
+                "top": [{"id": p["id"], "severity": p["severity"], "internet": p["internet"],
+                         "issues": p["issues"], "title": p["title"], "target": p["target"],
+                         "steps": hops(p)} for p in shown[:6]]}
 
     def _api_report_matrix(self, scan_id: str) -> Response:
         result = self._load(scan_id)
