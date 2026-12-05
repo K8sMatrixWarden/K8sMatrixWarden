@@ -1,8 +1,13 @@
 <h1 align="center">K8sMatrixWarden</h1>
 
 <p align="center">
-  <strong>Design, assess and defend Kubernetes through one attack-path model</strong><br/>
-  <em>From "how should I build this securely?" to "how would an attacker move through it?" to "is it happening right now?"</em>
+  <strong>Which Kubernetes misconfigurations can an attacker reach, and which is being exploited right now?</strong>
+</p>
+
+<p align="center">
+  Scanners hand you hundreds of findings with equal urgency. K8sMatrixWarden traces each one
+  along a real attack path and checks it against live Falco events, so you fix the few an
+  attacker can reach, starting with any already being used.
 </p>
 
 <p align="center">
