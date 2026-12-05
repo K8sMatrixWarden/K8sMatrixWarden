@@ -8,7 +8,7 @@ version = "1.0.0"
 description = "MITRE ATT&CK-aligned, domain-sharded Kubernetes security scanner"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Proprietary" }
+license = { text = "Apache-2.0" }
 authors = [{ name = "K8s-Dev-1" }]
 keywords = ["kubernetes", "security", "mitre", "attack", "scanner", "k8s"]
 

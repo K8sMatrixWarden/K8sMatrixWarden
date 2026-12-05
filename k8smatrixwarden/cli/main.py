@@ -318,8 +318,8 @@ def cmd_rules(a) -> int:
         print(f"  {r.severity.emoji} {r.id:<34} [{r.owning_shard}]  "
               f"surface={r.surface}  owasp={r.owasp or '-'}  mitre=[{tags}]")
     print("\nAll registry rules are scan-surface (point-in-time). Runtime-surface "
-          "detections\n(Falco/audit/drift) live in the Runtime Agent, see "
-          "`mcp list_runtime_detections`.")
+          "detections\n(Falco/audit/drift) live in the Runtime Agent: see the Runtime "
+          "page of `k8smatrixwarden web`.")
     return 0
 
 
@@ -736,7 +736,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--port", type=int, default=_WEB_PORT,
                    help=f"dashboard port (shared default: {_WEB_PORT}; "
-                        f"override for CLI and MCP alike with "
+                        f"override with "
                         f"$K8SMATRIXWARDEN_WEB_PORT)")
     w.add_argument("--reports-dir", default=_DEFAULT_REPORTS_DIR)
     w.add_argument("--no-scan", action="store_true",
