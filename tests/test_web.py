@@ -335,3 +335,14 @@ def test_overview_routes_list_entry_routes_and_count_foothold_hops(monkeypatch):
     assert out["foothold"] == 1 and [p["id"] for p in out["top"]] == [0, 2]
     paths[:] = paths[1:2]                       # nothing but foothold routes: still show them
     assert WebApp._routes(None)["foothold"] == 0 and len(WebApp._routes(None)["top"]) == 1
+
+
+
+def test_issues_list_defaults_to_fix_first_and_folds_the_hardening_baseline():
+    """The Issues list opens in the same order as the CLI, Start here and Overview (exploited
+    live, then severity, then score), not by score alone; hygiene issues with nothing making
+    them urgent fold into one baseline row; every row says why it is urgent or that nothing is."""
+    shell = _app().route("GET", "/").text
+    assert "isSort==='priority'?(a,b)=>fixFirst(a.w,b.w)*isDir" in shell
+    assert "Harden pod defaults: closes" in shell and "const isBaseline=" in shell
+    assert "no exposure found" in shell and "scoreWhy(r.w)" in shell

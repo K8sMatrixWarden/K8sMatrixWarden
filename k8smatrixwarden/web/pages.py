@@ -983,6 +983,7 @@ _CV_CSS = """
 .cv-dh{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:1rem 0 .3rem;font-weight:700}
 .cv-iss{border-left:3px solid var(--info);background:var(--sunken);padding:.4rem .6rem;margin:.4rem 0;border-radius:0 8px 8px 0;font-size:.8rem}
 .cv-iss b{display:block}.cv-iss small{display:block;color:var(--muted);margin-top:.15rem}.cv-links{margin-top:.8rem;font-size:.82rem}
+.is-fold td{background:var(--sunken);cursor:pointer}.is-sub td:first-child{padding-left:1.3rem;box-shadow:inset 3px 0 var(--bd)}.is-fold small{display:block;color:var(--muted);font-weight:400;margin-top:.2rem;max-width:60ch}
 .is-chips{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin:.2rem 0 .7rem}
 .is-chip{display:inline-flex;align-items:center;gap:.4rem;border:1px solid var(--bd);background:var(--card);color:var(--fg);border-radius:999px;padding:.28rem .75rem;font-size:.8rem;cursor:pointer}
 .is-chip.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--sunken)}.is-sep{flex:0 0 1px;height:1.3rem;background:var(--bd);margin:0 .3rem}
@@ -1885,6 +1886,24 @@ const rtBadge0=t=>{
   if(t.level==='corroborated') return `<span class='badge corroborated' style='opacity:.7' title='Same tactic seen at runtime, no resource-level link'>Runtime-aligned</span>`;
   return `<span class='badge runtime-only' title='Falco event with no matching static finding'>Runtime</span>`; };
 const issueFlags=r=>[rtBadge(r.w),r.exposed?chip('Internet-exposed',true):'',r.admin?chip('cluster-admin identity',true):''].join('');
+/* Why a row is urgent, in words: what an attacker can do with it here, not what the rule is. */
+const urgencyOf=r=>{ const b=r.w.score_breakdown||{}, rm=b.reachability_multiplier||{}, ex=(b.exploitability||{}).label, br=(b.blast_radius||{}).label;
+  return [r.exposed&&['Internet-exposed',1],r.admin&&['cluster-admin identity',1],!r.admin&&rm.identity_can_escalate&&['identity can escalate',1],
+    ex==='Remote'&&['remotely exploitable',1],ex==='Adjacent'&&['reachable in-cluster',0],br==='Cluster-wide'&&['cluster-wide impact',1]].filter(Boolean); };
+const urgency=r=>{ const u=urgencyOf(r), rt=rtBadge(r.w);
+  return rt||u.length?rt+u.map(([l,h])=>chip(l,h)).join(''):"<span class='cv-ok' title='Nothing found that makes this reachable or wide-reaching here: its severity alone ranks it'>no exposure found</span>"; };
+const scoreWhy=w=>{ const b=w.score_breakdown||{}, f=k=>b[k]?`${b[k].label||''} ${b[k].weight}`.trim():'';
+  return b.severity?`${f('severity')} × ${f('exploitability')} × ${f('blast_radius')} × path ${(b.path_multiplier||{}).weight??1} × reach ${(b.reachability_multiplier||{}).weight??1}${b.runtime_multiplier?' × runtime '+b.runtime_multiplier.weight:''} = ${(w.score||0).toFixed(1)}`:''; };
+//: Pod-hardening rules one baseline fixes together (securityContext + token mount). A row of one
+//: of these folds only when nothing makes it urgent: not live, exposed, admin or escalating.
+const BASELINE=new Set(['workload-sa-token-automount','workload-allow-priv-escalation','workload-caps-not-dropped','workload-run-as-root','workload-writable-root-fs','workload-no-seccomp','workload-no-security-context']);
+const isBaseline=r=>BASELINE.has(r.w.rule_id)&&!r.rt&&!urgencyOf(r).some(([,h])=>h);
+let isFoldOpen=false;
+function foldRow(rs){ const wl=new Set(rs.map(r=>r.w.workload)).size, rules=new Set(rs.map(r=>r.w.rule_id)).size, sev=SEV[Math.min(...rs.map(r=>SEV.indexOf(r.w.severity)))];
+  return `<tr class='is-fold' tabindex='0' onclick='isFoldOpen=!isFoldOpen;isRefresh()' onkeydown='if(event.key==="Enter"){isFoldOpen=!isFoldOpen;isRefresh()}' aria-expanded='${isFoldOpen}'>
+    <td><span class='sev ${sev}'>${sev}</span></td><td colspan='2'><b>${isFoldOpen?'&#9662;':'&#9656;'} Harden pod defaults: closes ${rs.length} issues on ${wl} workloads</b>
+    <small>${rules} hardening rules (run as non-root, drop capabilities, no privilege escalation, read-only root, seccomp, no token mount) with nothing making them urgent. One securityContext baseline fixes them together.</small></td>
+    <td><span class='cv-ok'>no exposure found</span></td><td colspan='3'><small>${isFoldOpen?'Click to fold':'Click to list them'}</small></td></tr>`; }
 function issueMatch(r){
   const w=r.w;
   if(isSev.size&&!isSev.has(w.severity)) return false;
@@ -1926,21 +1945,28 @@ function isRefresh(){
     +`<span class='is-sep'></span>`+[['exposed','Internet-exposed',all.filter(r=>r.exposed).length],['admin','Cluster-admin identity',all.filter(r=>r.admin).length],['runtime','Runtime evidence',all.filter(r=>r.rt).length]]
     .map(([k,l,n])=>`<button type='button' class='is-chip ${isFlags.has(k)?'on':''}' aria-pressed='${isFlags.has(k)}' onclick='isToggleFlag("${k}")'>${l} <b>${n}</b></button>`).join('');
   let rows=all.filter(issueMatch);
-  const key=ISORT[isSort]; rows=[...rows].sort((a,b)=>{const x=key(a),y=key(b);return (x>y?1:x<y?-1:0)*isDir||((b.w.score||0)-(a.w.score||0));});
+  const gk={workload:r=>r.w.workload,rule:r=>r.w.title,namespace:r=>r.w.namespace||'cluster-wide',domain:r=>domainName(r.w.owning_shard)}[isGroup];
+  const key=ISORT[isSort]; rows=[...rows].sort(isSort==='priority'?(a,b)=>fixFirst(a.w,b.w)*isDir
+    :(a,b)=>{const x=key(a),y=key(b);return (x>y?1:x<y?-1:0)*isDir||((b.w.score||0)-(a.w.score||0));});
+  // the hardening baseline: hygiene issues with no urgency of their own fold into one row
+  const fold=isSort==='priority'&&!gk&&!isQ&&isDir===1?rows.filter(isBaseline):[];
+  if(fold.length>1){ const fs=new Set(fold); rows=rows.filter(r=>!fs.has(r));
+    const sev=SEV[Math.min(...fold.map(r=>SEV.indexOf(r.w.severity)))], at=rows.findIndex(r=>fixFirst(r.w,{severity:sev,score:0})>0);
+    rows.splice(at<0?rows.length:at,0,{fold}); }
   const row=r=>`<tr tabindex='0' onclick='openIssue(${r.i})' onkeydown='if(event.key==="Enter")openIssue(${r.i})'>
     <td><span class='sev ${r.w.severity}'>${r.w.severity}</span></td>
     <td><b>${esc(r.w.title)}</b><small><code>${esc(r.w.rule_id)}</code></small></td>
     <td><b>${esc(r.w.workload)}</b><small>${esc(r.w.namespace||'cluster-wide')}${r.w.resource_count>1?' · '+r.w.resource_count+' objects':''}</small></td>
-    <td>${issueFlags(r)||"<span class='cv-ok'>-</span>"}</td><td><small>${esc(domainName(r.w.owning_shard))}</small></td>
-    <td>${(r.w.tactics||[]).slice(0,2).map(t=>chip(t)).join('')}</td><td>${(r.w.score||0).toFixed(0)}</td></tr>`;
-  const gk={workload:r=>r.w.workload,rule:r=>r.w.title,namespace:r=>r.w.namespace||'cluster-wide',domain:r=>domainName(r.w.owning_shard)}[isGroup];
+    <td>${urgency(r)}</td><td><small>${esc(domainName(r.w.owning_shard))}</small></td>
+    <td>${(r.w.tactics||[]).slice(0,2).map(t=>chip(t)).join('')}</td><td title='${esc(scoreWhy(r.w))}'>${(r.w.score||0).toFixed(0)}</td></tr>`;
   let body;
   if(gk){ const g={}; rows.forEach(r=>(g[gk(r)]=g[gk(r)]||[]).push(r));
     body=Object.entries(g).sort((a,b)=>Math.min(...a[1].map(r=>SEV.indexOf(r.w.severity)))-Math.min(...b[1].map(r=>SEV.indexOf(r.w.severity)))||b[1].length-a[1].length)
       .map(([k,v])=>`<tr class='is-g'><td colspan='7'><b>${esc(k)}</b> <span>${v.length} issue${v.length===1?'':'s'}</span> <span class='sev ${SEV[Math.min(...v.map(r=>SEV.indexOf(r.w.severity)))]}'>${SEV[Math.min(...v.map(r=>SEV.indexOf(r.w.severity)))]}</span></td></tr>`+v.map(row).join('')).join('');
-  } else body=rows.slice(0,500).map(row).join('');
+  } else body=rows.slice(0,500).map(r=>r.fold?foldRow(r.fold)+(isFoldOpen?r.fold.map(x=>row(x).replace('<tr ',"<tr class='is-sub' ")).join(''):''):row(r)).join('');
   const h=(k,l)=>`<th><button type='button' onclick='isSortBy("${k}")'>${l}${isSort===k?(isDir>0?' &#9650;':' &#9660;'):''}</button></th>`;
-  $('#is-body').innerHTML=`<div class='cv-count'>${rows.length} of ${all.length} issues${rows.length>500&&!gk?', showing 500':''}</div>
+  const nShown=rows.reduce((n,r)=>n+(r.fold?r.fold.length:1),0);
+  $('#is-body').innerHTML=`<div class='cv-count'>${nShown} of ${all.length} issues${rows.length>500&&!gk?', showing 500':''}</div>
     <div class='cv-scroll'><table class='cv-t'><thead><tr>${h('severity','Severity')}${h('issue','Issue')}${h('where','Where')}<th>Why it is urgent</th>${h('domain','Domain')}<th>Tactic</th>${h('priority','Score')}</tr></thead>
     <tbody>${body||"<tr><td colspan='7' class='cv-none'>Nothing matches.</td></tr>"}</tbody></table></div>`;
 }
