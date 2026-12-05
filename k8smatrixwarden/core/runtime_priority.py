@@ -79,12 +79,8 @@ def _as_of_now(c: dict, now: str) -> dict:
     events "recent" and its issue "Exploited live" forever. An unparseable timestamp keeps
     the stored verdict rather than guessing.
     """
-    from .correlation import RUNTIME_FRESHNESS_DAYS, _age_days
-    age = _age_days(c.get("timestamp") or "", now)
-    if age is None:
-        return c
-    return dict(c, age_days=round(age, 2),
-                freshness="historical" if age > RUNTIME_FRESHNESS_DAYS else "recent")
+    from .correlation import as_of
+    return as_of(c, now)
 
 
 def apply_runtime(issues: list, runtime: dict | None, base_risk: float | None = None,

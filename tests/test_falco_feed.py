@@ -86,8 +86,13 @@ def test_runtime_survives_as_dict_from_dict_round_trip():
                              "total_alerts": 3, "runtime_only": 1, "correlations": []},
              "drift": {"drift_count": 0, "drift": []}}
     r = ScanResult.from_dict({**_BASE, "runtime": block})
-    assert r.runtime == block
-    assert r.as_dict()["runtime"] == block
+    # Loading re-ages the block against now (as_of, live_confirmed); nothing else changes.
+    added = {"as_of"}
+    got = {k: v for k, v in r.runtime.items() if k not in added}
+    got["correlation"] = {k: v for k, v in got["correlation"].items() if k != "live_confirmed"}
+    assert got == block and r.runtime["correlation"]["live_confirmed"] == 0
+    again = r.as_dict()["runtime"]
+    assert {k: v for k, v in again.items() if k not in added}["source"] == "falco-logs"
 
 
 def test_runtime_absent_stays_absent():

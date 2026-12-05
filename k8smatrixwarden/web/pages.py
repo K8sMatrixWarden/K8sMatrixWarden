@@ -2469,7 +2469,7 @@ function runtimeFeed(){
   const demoNote=rc&&rc.demo?"<div class='fm' style='border-left:3px solid var(--info);padding-left:.6rem;margin:.5rem 0'><b>Sample events.</b> This mock scan carries synthetic Falco events built from its own findings, run through the real correlation engine. They are not from a sensor. Scan a live cluster with Falco for real events.</div>":'';
   const pre=rc&&rc.correlation?demoNote+renderRuntime(rc.correlation,rc.drift||{drift:[],drift_count:0},rc)
     :"<div class='fm'>No runtime events recorded for this scan yet. If Falco is deployed, select Refresh. Otherwise, try it with sample events below.</div>";
-  const meta=rc&&rc.collected_at?`last updated ${esc(String(rc.collected_at))} · ${rc.events_seen||0} event(s)`:'';
+  const meta=rc&&rc.collected_at?`last updated ${esc(String(rc.collected_at))}${ago(rc.collected_at)?' ('+ago(rc.collected_at)+' ago)':''} · ${rc.events_seen||0} event(s)`:'';
   return `<div class='panel'><h2>Runtime correlation &amp; drift</h2>
     <div class='fm'>Runtime events from Falco, correlated against this scan. Refresh pulls the latest from a deployed Falco.</div>
     <div class='ctl'>
@@ -2530,7 +2530,7 @@ function staticCandidates(x){
 function renderRuntime(c, dr, rc){
   dr=dr||{drift:[],drift_count:0};
   const corr=(c.correlations||[]).map(x=>`<div class='corr ${x.confidence}'>
-    <span class='badge ${x.confidence}'>${x.confidence}</span> <b>${esc(x.tactic)}</b> · <span class='sev ${x.severity}'>${x.severity}</span> ${detectorPill(x.runtime)}
+    <span class='badge ${x.confidence}'>${x.confidence}</span> <b>${esc(x.tactic)}</b> · <span class='sev ${x.severity}'>${x.severity}</span> ${detectorPill(x.runtime)} ${freshPill(x.freshness,x.age_days)}
     <div class='fm' style='margin-top:.25rem'>runtime: ${esc(x.runtime.title)}</div>
     ${x.runtime.supporting_evidence?`<div class='fm'>also seen by <code>${esc(x.runtime.supporting_evidence)}</code> (same event, not a second finding)</div>`:''}
     ${identityNote(x.runtime.event)}
@@ -2540,7 +2540,8 @@ function renderRuntime(c, dr, rc){
     <div class='fm' style='margin-top:.25rem'>declares <code>${esc(x.declared)}</code> but runtime shows <b>${esc(x.observed)}</b></div></div>`).join('');
   return `<div style='margin-top:.8rem'>
     <div class='kpis'>
-      <div class='kpi crit'><div class='n'>${c.confirmed_exploitation}</div><div class='l'>Confirmed exploitation</div></div>
+      ${(()=>{ const live=c.live_confirmed??c.confirmed_exploitation, old=c.confirmed_exploitation-live;
+        return `<div class='kpi ${live?'crit':''}'><div class='n'>${live}</div><div class='l'>Exploited live</div>${old>0?`<div class='fm'>+${old} confirmed more than 7 days ago (history)</div>`:''}</div>`; })()}
       <div class='kpi warn'><div class='n'>${c.correlated}</div><div class='l'>Correlated findings</div></div>
       <div class='kpi crit'><div class='n'>${dr.drift_count||0}</div><div class='l'>Configuration drift</div></div>
       <div class='kpi'><div class='n'>${c.total_alerts}</div><div class='l'>Runtime alerts</div></div>
@@ -3245,7 +3246,7 @@ function startView(){
   const btn=(l,js,p)=>`<button type='button' class='${p?'btn':'b-ghost'}' onclick='${js}'>${l}</button>`;
 
   // 1. The scan: how old, and which way the risk moved since the previous scan of this cluster.
-  const t=Date.parse(D.scan.generated_at), days=isNaN(t)?null:Math.floor((Date.now()-t)/86400000);
+  const t=Date.parse(D.scan.generated_at), days=isNaN(t)?null:Math.round((Date.now()-t)/86400000);
   const stale=days!=null&&days>ST_STALE_DAYS, prev=stPrevRisk(), cur=D.scan.cluster_risk;
   const age=days==null?'':days<1?'today':days===1?'yesterday':`${days} days ago`;
   const trend=prev&&prev.risk_score!=null?(cur>prev.risk_score?` <b style='color:var(--crit)'>up from ${prev.risk_score}</b>`:cur<prev.risk_score?` <b style='color:var(--low)'>down from ${prev.risk_score}</b>`:', unchanged since the previous scan'):'';
@@ -3263,7 +3264,7 @@ function startView(){
 
   // 3. Runtime: is anyone exploiting it right now?
   const rc=D.runtime_correlation, c=(rc&&rc.correlation)||null;
-  const rt_t=rc?Date.parse(rc.collected_at):NaN, rt_days=isNaN(rt_t)?null:Math.floor((Date.now()-rt_t)/86400000);
+  const rt_t=rc?Date.parse(rc.collected_at):NaN, rt_days=isNaN(rt_t)?null:Math.round((Date.now()-rt_t)/86400000);
   const rt_old=rt_days!=null&&rt_days>ST_STALE_DAYS, live=iss.filter(isLive).length;
   const rt_when=rt_days==null?'':rt_days<1?' today':rt_days===1?' yesterday':` ${rt_days} days ago`;
   const s3=c

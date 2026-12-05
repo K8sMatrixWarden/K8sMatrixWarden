@@ -188,6 +188,54 @@ def _age_days(timestamp: str, now: str) -> Optional[float]:
     return (b - a).total_seconds() / 86400.0
 
 
+def as_of(entry: dict, now: str) -> dict:
+    """One correlation (or drift) entry with its age measured against `now`.
+
+    `correlate()` judges freshness when the events are collected, which is right for that
+    moment and wrong for every later read: a scan opened 20 days on kept calling its events
+    `recent` and its weakness "live ... activity". Re-aged on read, the stored record stays
+    what it was and every surface agrees on what is live today. An unparseable timestamp
+    keeps the stored verdict rather than guessing.
+    """
+    age = _age_days(entry.get("timestamp") or "", now)
+    if age is None:
+        return entry
+    stale = age > RUNTIME_FRESHNESS_DAYS
+    out = dict(entry, age_days=round(age, 2), freshness="historical" if stale else "recent")
+    if (stale and entry.get("confidence") == "confirmed"
+            and entry.get("freshness") != "historical"):
+        out["verdict"] = (f"{entry.get('tactic', 'Runtime')} activity occurred on the exact "
+                          f"resource this finding is on, {round(age)} days ago; history, "
+                          f"not a live intrusion")
+    return out
+
+
+def runtime_as_of(runtime: Optional[dict], now: str = "") -> Optional[dict]:
+    """A stored runtime block re-aged against `now` (default: the current time), plus
+    `live_confirmed`: confirmed correlations that are still recent. A copy; the counts of
+    evidence strength are unchanged, because an event that happened, happened."""
+    if not runtime:
+        return runtime
+    import datetime as _dt
+    now = now or _dt.datetime.now(_dt.timezone.utc).isoformat()
+    out = dict(runtime, as_of=now)
+    corr = runtime.get("correlation")
+    if isinstance(corr, dict):
+        corr = dict(corr)
+        for key in ("correlations", "timeline"):
+            if isinstance(corr.get(key), list):
+                corr[key] = [as_of(c, now) if isinstance(c, dict) else c for c in corr[key]]
+        corr["live_confirmed"] = count_distinct(
+            corr.get("correlations") or [],
+            lambda c: c.get("confidence") == "confirmed" and c.get("freshness") == "recent")
+        out["correlation"] = corr
+    drift = runtime.get("drift")
+    if isinstance(drift, dict) and isinstance(drift.get("drift"), list):
+        out["drift"] = dict(drift, drift=[as_of(d, now) if isinstance(d, dict) else d
+                                          for d in drift["drift"]])
+    return out
+
+
 def correlate(findings: list[Finding], alerts: list, cluster: str = "",
               now: str = "") -> dict:
     """Cross-reference static scan findings with live runtime alerts. Returns the

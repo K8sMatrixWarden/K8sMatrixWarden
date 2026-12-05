@@ -114,7 +114,8 @@ def test_get_returns_the_events_stored_on_the_scan():
     event = body["events"][0]
     assert event["rule"] == "falco:Read sensitive file untrusted"
     assert event["detection_source"] == "falco" and event["provider"] == "falco"
-    assert event["correlation"] == "confirmed" and event["freshness"] == "recent"
+    # Stored as "recent" when collected (1 Sep); read later, it is measured against now.
+    assert event["correlation"] == "confirmed" and event["freshness"] == "historical"
 
 
 def test_every_field_of_the_provenance_model_is_exposed():
@@ -297,7 +298,9 @@ def test_get_reads_the_scan_store_rather_than_a_second_event_store():
     body = _get(app)[1]
     assert body["scan_id"] == result.scan_id
     assert [e["pod"] for e in body["events"]] == ["only-here"]
-    assert body["events"] == flatten(result.runtime, result.cluster_name)
+    from k8smatrixwarden.core.correlation import runtime_as_of
+    # The same stored block, re-aged on load like every read of a saved scan.
+    assert body["events"] == flatten(runtime_as_of(result.runtime), result.cluster_name)
 
 
 def test_the_response_carries_no_configuration_or_secrets():

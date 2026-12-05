@@ -13,6 +13,11 @@ from .scoring import RiskResult
 from .timeutil import format_ist, ist_date_compact, ist_timestamp, now_ist
 
 
+def _runtime_as_of(runtime):
+    from .correlation import runtime_as_of      # lazy: correlation imports evidence
+    return runtime_as_of(runtime)
+
+
 def slugify_name(name: str) -> str:
     """Turn a human scan name into a filesystem-/URL-safe slug for use inside a scan id.
 
@@ -254,7 +259,9 @@ class ScanResult:
             mode=d.get("mode", "mock"),
             warnings=list(d.get("warnings", []) or []),
             evidence_ok=bool(d.get("evidence_ok", True)),
-            runtime=d.get("runtime") or None,
+            # Re-aged on every load: "recent" is a statement about now, not about the
+            # moment the events were collected (core/correlation.runtime_as_of).
+            runtime=_runtime_as_of(d.get("runtime") or None),
             inventory=d.get("inventory", {}) or {},
             coverage=d.get("coverage", {}) or {},
             topology=d.get("topology", {}) or {},

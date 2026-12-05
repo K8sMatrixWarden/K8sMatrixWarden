@@ -93,3 +93,21 @@ def test_live_is_measured_against_now_not_against_collection_time():
     i = later["issues"][0]
     assert i["runtime"]["level"] == "confirmed" and not i["runtime"]["fresh"]
     assert i["score"] == 20.0 and round(i["runtime"]["age_days"]) == 20
+
+
+def test_loading_a_saved_scan_re_ages_its_runtime_block():
+    """Every surface reads the runtime block through ScanResult.from_dict, so the Runtime
+    page, attack paths and /api/runtime agree with the Issues list on what is live today."""
+    from k8smatrixwarden.core.correlation import runtime_as_of
+    block = {"correlation": {"confirmed_exploitation": 1,
+                             "correlations": [dict(corr("confirmed"),
+                                                   verdict="live Execution activity ...")]},
+             "drift": {"drift_count": 1, "drift": [{"timestamp": "2026-12-01T10:00:00"}]}}
+    fresh = runtime_as_of(block, now=NOW)
+    assert fresh["correlation"]["live_confirmed"] == 1
+    later = runtime_as_of(block, now="2026-12-21T00:00:00+00:00")
+    c = later["correlation"]["correlations"][0]
+    assert later["correlation"]["live_confirmed"] == 0
+    assert c["freshness"] == "historical" and "not a live intrusion" in c["verdict"]
+    assert later["drift"]["drift"][0]["freshness"] == "historical"
+    assert block["correlation"]["correlations"][0]["verdict"].startswith("live")   # copy
