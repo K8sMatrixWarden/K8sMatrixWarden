@@ -989,6 +989,13 @@ _CV_CSS = """
 .is-chip.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--sunken)}.is-sep{flex:0 0 1px;height:1.3rem;background:var(--bd);margin:0 .3rem}
 .is-ctl{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.6rem}.is-ctl select{padding:.42rem .6rem;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg);font-size:.82rem}
 .is-ctl .cv-q{flex:1 1 220px}
+.is-q{display:block;width:100%;max-width:none;box-sizing:border-box;margin:.1rem 0 .7rem;padding:.6rem .8rem;font-size:.9rem}
+.is-flag{background:var(--sunken);border-style:dashed}.is-flag.on{border-style:solid}
+.is-more{margin:0 0 .5rem}.is-more summary{cursor:pointer;font-size:.8rem;color:var(--accent);font-weight:600;margin-bottom:.5rem;width:max-content}.is-more summary span{color:var(--muted);font-weight:500}
+.is-meta{display:flex;align-items:center;justify-content:space-between;gap:.6rem;margin:.3rem 0 .4rem}.is-meta .cv-count{margin:0}.is-meta select{padding:.3rem .5rem;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg);font-size:.78rem}
+.is-t td{vertical-align:middle;padding-top:.55rem;padding-bottom:.55rem}.is-t td:nth-child(3){max-width:22rem}.is-wl{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.is-t td.is-sc{font-variant-numeric:tabular-nums;font-weight:650;text-align:right}.is-t th:last-child{text-align:right}
+.is-why{display:block;font-size:.74rem;color:var(--muted);line-height:1.35;margin-top:.15rem}.is-t .cv-chip.hot+.is-why,.is-t .badge+.is-why{margin-top:.25rem}
 .is-g td{background:var(--sunken);font-size:.8rem;padding:.45rem .6rem}.is-g span{color:var(--muted);margin:0 .4rem;font-weight:500}
 .cv-p{font-size:.86rem;line-height:1.55;margin:.2rem 0 .5rem}
 .cv-code{position:relative;margin:.3rem 0 .6rem}.cv-code pre{margin:0;padding:.7rem .8rem;background:var(--sunken);border:1px solid var(--bd);border-radius:8px;font-size:.76rem;overflow:auto;white-space:pre-wrap;word-break:break-word}
@@ -1887,11 +1894,14 @@ const rtBadge0=t=>{
   return `<span class='badge runtime-only' title='Falco event with no matching static finding'>Runtime</span>`; };
 const issueFlags=r=>[rtBadge(r.w),r.exposed?chip('Internet-exposed',true):'',r.admin?chip('cluster-admin identity',true):''].join('');
 /* Why a row is urgent, in words: what an attacker can do with it here, not what the rule is. */
+//: [label, urgent (keeps a row out of the baseline fold), red (worth a chip)]
 const urgencyOf=r=>{ const b=r.w.score_breakdown||{}, rm=b.reachability_multiplier||{}, ex=(b.exploitability||{}).label, br=(b.blast_radius||{}).label;
-  return [r.exposed&&['Internet-exposed',1],r.admin&&['cluster-admin identity',1],!r.admin&&rm.identity_can_escalate&&['identity can escalate',1],
-    ex==='Remote'&&['remotely exploitable',1],ex==='Adjacent'&&['reachable in-cluster',0],br==='Cluster-wide'&&['cluster-wide impact',1]].filter(Boolean); };
-const urgency=r=>{ const u=urgencyOf(r), rt=rtBadge(r.w);
-  return rt||u.length?rt+u.map(([l,h])=>chip(l,h)).join(''):"<span class='cv-ok' title='Nothing found that makes this reachable or wide-reaching here: its severity alone ranks it'>no exposure found</span>"; };
+  return [r.exposed&&['Internet-exposed',1,1],r.admin&&['cluster-admin identity',1,1],!r.admin&&rm.identity_can_escalate&&['identity can escalate',1,0],
+    ex==='Remote'&&['remotely exploitable',1,0],ex==='Adjacent'&&['reachable in-cluster',0,0],br==='Cluster-wide'&&['cluster-wide impact',1,0]].filter(Boolean); };
+const rtQuiet=t=>t.level==='confirmed'?`seen ${t.age_days!=null?Math.round(t.age_days)+' days ago':'earlier'} at runtime`:t.level==='corroborated'?'runtime-aligned':'';
+const urgency=r=>{ const u=urgencyOf(r), t=r.w.runtime, loud=t&&(isLive(r.w)||t.level==='runtime-only');
+  const rt=loud?rtBadge(r.w):'', quiet=[t&&!loud&&rtQuiet(t),...u.filter(x=>!x[2]).map(x=>x[0])].filter(Boolean);
+  return rt||u.length||quiet.length?rt+u.filter(x=>x[2]).map(([l])=>chip(l,1)).join('')+(quiet.length?`<span class='is-why'>${esc(quiet.join(' · '))}</span>`:''):"<span class='cv-ok' title='Nothing found that makes this reachable or wide-reaching here: its severity alone ranks it'>no exposure found</span>"; };
 const scoreWhy=w=>{ const b=w.score_breakdown||{}, f=k=>b[k]?`${b[k].label||''} ${b[k].weight}`.trim():'';
   return b.severity?`${f('severity')} × ${f('exploitability')} × ${f('blast_radius')} × path ${(b.path_multiplier||{}).weight??1} × reach ${(b.reachability_multiplier||{}).weight??1}${b.runtime_multiplier?' × runtime '+b.runtime_multiplier.weight:''} = ${(w.score||0).toFixed(1)}`:''; };
 //: Pod-hardening rules one baseline fixes together (securityContext + token mount). A row of one
@@ -1903,7 +1913,7 @@ function foldRow(rs){ const wl=new Set(rs.map(r=>r.w.workload)).size, rules=new 
   return `<tr class='is-fold' tabindex='0' onclick='isFoldOpen=!isFoldOpen;isRefresh()' onkeydown='if(event.key==="Enter"){isFoldOpen=!isFoldOpen;isRefresh()}' aria-expanded='${isFoldOpen}'>
     <td><span class='sev ${sev}'>${sev}</span></td><td colspan='2'><b>${isFoldOpen?'&#9662;':'&#9656;'} Harden pod defaults: closes ${rs.length} issues on ${wl} workloads</b>
     <small>${rules} hardening rules (run as non-root, drop capabilities, no privilege escalation, read-only root, seccomp, no token mount) with nothing making them urgent. One securityContext baseline fixes them together.</small></td>
-    <td><span class='cv-ok'>no exposure found</span></td><td colspan='3'><small>${isFoldOpen?'Click to fold':'Click to list them'}</small></td></tr>`; }
+    <td><span class='cv-ok'>no exposure found</span></td><td><small>${isFoldOpen?'fold':'list'}</small></td></tr>`; }
 function issueMatch(r){
   const w=r.w;
   if(isSev.size&&!isSev.has(w.severity)) return false;
@@ -1923,16 +1933,17 @@ function issuesView(){
     tacs=[...new Set(all.flatMap(r=>r.w.tactics||[]))].sort();
   return `${riskDrivers()}<div class='panel cv-body'>${healthNote()}
     <div class='cv-bar'><div class='cv-ttl'><h2>Issues</h2><span>${all.length} things to fix, behind ${(D.findings||[]).length} resource-level findings. Click one for why, how to fix it and how to check.</span></div></div>
+    <input class='cv-q is-q' type='search' placeholder='Search issue, rule, workload, namespace…' value='${esc(isQ)}' oninput='isQ=this.value.toLowerCase();isRefresh()' aria-label='Search issues'>
     <div id='is-chips' class='is-chips'></div>
-    <div class='is-ctl'>
-      <input class='cv-q' type='search' placeholder='Search issue, rule, workload…' value='${esc(isQ)}' oninput='isQ=this.value.toLowerCase();isRefresh()' aria-label='Search issues'>
+    <details class='is-more' ${isOwn||isNs||isDom||isTac?'open':''}><summary>More filters <span id='is-more-n'></span></summary><div class='is-ctl'>
       ${owners.length>1?`<select onchange='isOwn=this.value;isRefresh()' aria-label='Owner'><option value=''>All owners</option>${owners.map(o=>`<option ${o===isOwn?'selected':''}>${esc(o)}</option>`).join('')}</select>`:''}
       <select onchange='isNs=this.value;isRefresh()' aria-label='Namespace'><option value=''>All namespaces</option>${nss.map(n=>{const v=n||'__cluster';return `<option value='${esc(v)}' ${v===isNs?'selected':''}>${esc(n||'cluster-wide (no namespace)')}</option>`}).join('')}</select>
       <select onchange='isDom=this.value;isRefresh()' aria-label='Domain'><option value=''>All domains</option>${doms.map(d=>`<option value='${esc(d)}' ${d===isDom?'selected':''}>${esc(domainName(d))}</option>`).join('')}</select>
       <select onchange='isTac=this.value;isRefresh()' aria-label='Tactic'><option value=''>All tactics</option>${tacs.map(t=>`<option ${t===isTac?'selected':''}>${esc(t)}</option>`).join('')}</select>
+    </div></details>
+    <div class='is-meta'><span id='is-count' class='cv-count'></span>
       <select onchange='isGroup=this.value;isRefresh()' aria-label='Group by'><option value=''>No grouping</option>
-        ${[['workload','Group by workload'],['rule','Group by rule'],['namespace','Group by namespace'],['domain','Group by domain']].map(([k,l])=>`<option value='${k}' ${k===isGroup?'selected':''}>${l}</option>`).join('')}</select>
-    </div>
+        ${[['workload','Group by workload'],['rule','Group by rule'],['namespace','Group by namespace'],['domain','Group by domain']].map(([k,l])=>`<option value='${k}' ${k===isGroup?'selected':''}>${l}</option>`).join('')}</select></div>
     <div id='is-body'></div></div>`;
 }
 function isToggleSev(s){ isSev.has(s)?isSev.delete(s):isSev.add(s); isRefresh(); }
@@ -1943,7 +1954,7 @@ function isRefresh(){
   const all=issuesData(), counts={}; all.forEach(r=>counts[r.w.severity]=(counts[r.w.severity]||0)+1);
   $('#is-chips').innerHTML=SEV.slice(0,4).filter(s=>counts[s]).map(s=>`<button type='button' class='is-chip ${isSev.has(s)?'on':''}' data-sev='${s}' aria-pressed='${isSev.has(s)}' onclick='isToggleSev("${s}")'><span class='sev ${s}'>${s}</span> ${counts[s]}</button>`).join('')
     +`<span class='is-sep'></span>`+[['exposed','Internet-exposed',all.filter(r=>r.exposed).length],['admin','Cluster-admin identity',all.filter(r=>r.admin).length],['runtime','Runtime evidence',all.filter(r=>r.rt).length]]
-    .map(([k,l,n])=>`<button type='button' class='is-chip ${isFlags.has(k)?'on':''}' aria-pressed='${isFlags.has(k)}' onclick='isToggleFlag("${k}")'>${l} <b>${n}</b></button>`).join('');
+    .map(([k,l,n])=>`<button type='button' class='is-chip is-flag ${isFlags.has(k)?'on':''}' aria-pressed='${isFlags.has(k)}' onclick='isToggleFlag("${k}")'>${l} <b>${n}</b></button>`).join('');
   let rows=all.filter(issueMatch);
   const gk={workload:r=>r.w.workload,rule:r=>r.w.title,namespace:r=>r.w.namespace||'cluster-wide',domain:r=>domainName(r.w.owning_shard)}[isGroup];
   const key=ISORT[isSort]; rows=[...rows].sort(isSort==='priority'?(a,b)=>fixFirst(a.w,b.w)*isDir
@@ -1955,20 +1966,21 @@ function isRefresh(){
     rows.splice(at<0?rows.length:at,0,{fold}); }
   const row=r=>`<tr tabindex='0' onclick='openIssue(${r.i})' onkeydown='if(event.key==="Enter")openIssue(${r.i})'>
     <td><span class='sev ${r.w.severity}'>${r.w.severity}</span></td>
-    <td><b>${esc(r.w.title)}</b><small><code>${esc(r.w.rule_id)}</code></small></td>
-    <td><b>${esc(r.w.workload)}</b><small>${esc(r.w.namespace||'cluster-wide')}${r.w.resource_count>1?' · '+r.w.resource_count+' objects':''}</small></td>
-    <td>${urgency(r)}</td><td><small>${esc(domainName(r.w.owning_shard))}</small></td>
-    <td>${(r.w.tactics||[]).slice(0,2).map(t=>chip(t)).join('')}</td><td title='${esc(scoreWhy(r.w))}'>${(r.w.score||0).toFixed(0)}</td></tr>`;
+    <td><b title='Rule ${esc(r.w.rule_id)}${(r.w.tactics||[]).length?' · '+esc(r.w.tactics.join(', ')):''}'>${esc(r.w.title)}</b></td>
+    <td><b class='is-wl' title='${esc(r.w.workload)}'>${esc(r.w.workload)}</b><small>${esc(r.w.namespace||'cluster-wide')}${r.w.resource_count>1?' · '+r.w.resource_count+' objects':''} · ${esc(domainName(r.w.owning_shard))}</small></td>
+    <td>${urgency(r)}</td><td class='is-sc' title='${esc(scoreWhy(r.w))}'>${(r.w.score||0).toFixed(0)}</td></tr>`;
   let body;
   if(gk){ const g={}; rows.forEach(r=>(g[gk(r)]=g[gk(r)]||[]).push(r));
     body=Object.entries(g).sort((a,b)=>Math.min(...a[1].map(r=>SEV.indexOf(r.w.severity)))-Math.min(...b[1].map(r=>SEV.indexOf(r.w.severity)))||b[1].length-a[1].length)
-      .map(([k,v])=>`<tr class='is-g'><td colspan='7'><b>${esc(k)}</b> <span>${v.length} issue${v.length===1?'':'s'}</span> <span class='sev ${SEV[Math.min(...v.map(r=>SEV.indexOf(r.w.severity)))]}'>${SEV[Math.min(...v.map(r=>SEV.indexOf(r.w.severity)))]}</span></td></tr>`+v.map(row).join('')).join('');
+      .map(([k,v])=>`<tr class='is-g'><td colspan='5'><b>${esc(k)}</b> <span>${v.length} issue${v.length===1?'':'s'}</span> <span class='sev ${SEV[Math.min(...v.map(r=>SEV.indexOf(r.w.severity)))]}'>${SEV[Math.min(...v.map(r=>SEV.indexOf(r.w.severity)))]}</span></td></tr>`+v.map(row).join('')).join('');
   } else body=rows.slice(0,500).map(r=>r.fold?foldRow(r.fold)+(isFoldOpen?r.fold.map(x=>row(x).replace('<tr ',"<tr class='is-sub' ")).join(''):''):row(r)).join('');
   const h=(k,l)=>`<th><button type='button' onclick='isSortBy("${k}")'>${l}${isSort===k?(isDir>0?' &#9650;':' &#9660;'):''}</button></th>`;
   const nShown=rows.reduce((n,r)=>n+(r.fold?r.fold.length:1),0);
-  $('#is-body').innerHTML=`<div class='cv-count'>${nShown} of ${all.length} issues${rows.length>500&&!gk?', showing 500':''}</div>
-    <div class='cv-scroll'><table class='cv-t'><thead><tr>${h('severity','Severity')}${h('issue','Issue')}${h('where','Where')}<th>Why it is urgent</th>${h('domain','Domain')}<th>Tactic</th>${h('priority','Score')}</tr></thead>
-    <tbody>${body||"<tr><td colspan='7' class='cv-none'>Nothing matches.</td></tr>"}</tbody></table></div>`;
+  $('#is-count').textContent=`${nShown} of ${all.length} issues${rows.length>500&&!gk?', showing 500':''}`;
+  const nMore=[isOwn,isNs,isDom,isTac].filter(Boolean).length; $('#is-more-n').textContent=nMore?`(${nMore} on)`:'';
+  $('#is-body').innerHTML=`
+    <div class='cv-scroll'><table class='cv-t is-t'><thead><tr>${h('severity','Severity')}${h('issue','Issue')}${h('where','Where')}<th>Why it is urgent</th>${h('priority',"<span title='Default: exploited live first, then severity, then score'>Priority</span>")}</tr></thead>
+    <tbody>${body||"<tr><td colspan='5' class='cv-none'>Nothing matches.</td></tr>"}</tbody></table></div>`;
 }
 function openIssueByGroup(g){ const r=issuesData().find(x=>x.w.aggregation_group===g); if(r) openIssue(r.i); }
 function openIssue(i){
