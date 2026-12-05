@@ -1706,7 +1706,7 @@ const pfCtr=c=>{ const t=[]; if(c.privileged) t.push(chip('privileged',true)); i
   if(!c.limits) t.push(chip('no limits')); (c.host_ports||[]).forEach(p=>t.push(chip('hostPort '+p,true))); return t.join('')||"<span class='cv-ok'>hardened</span>"; };
 const pfCtrTable=cs=>pfTable(['Container','Image','Security context'],(cs||[]).map(c=>`<tr><td><b>${esc(c.name)}</b>${(c.ports||[]).length?`<small>ports ${c.ports.join(', ')}</small>`:''}</td><td><code>${esc((c.image||'').split('/').pop())}</code></td><td>${pfCtr(c)}</td></tr>`));
 const pfEvents=pred=>{ const e=cvRows('events').filter(pred).slice(0,6); return pfSec('Recent warnings',e.length?e.map(x=>`<div class='cv-iss'><b>${esc(x.reason)} <small>×${x.count}</small></b>${esc(x.message)}<small>${esc(x.object)}</small></div>`).join(''):"<div class='cv-none'>none recorded</div>"); };
-const pfIssues=(ns,name,kind)=>{ const wi=(D.workload_issues||[]).filter(w=>(w.namespace||'')===(ns||'')&&(name?(w.workload_name===name&&(!kind||w.workload_kind===kind)):true)).sort((a,b)=>(b.score||0)-(a.score||0));
+const pfIssues=(ns,name,kind)=>{ const wi=(D.workload_issues||[]).filter(w=>(w.namespace||'')===(ns||'')&&(name?(w.workload_name===name&&(!kind||w.workload_kind===kind)):true)).sort(fixFirst);
   return pfSec(`Issues (${wi.length})`,wi.length?wi.slice(0,name?30:12).map(w=>`<div class='cv-iss' style='border-left-color:var(--${(SEVVAR[w.severity]||'info')})'><b>${esc(w.title)}</b>${name?'':`<small>${esc(w.workload_kind)} ${esc(w.workload_name)}</small>`}<small>${esc(w.severity)} &middot; ${esc(w.rule_id)}</small></div>`).join('')+(name?`<div class='cv-links'><a href='javascript:cvToIssues("${esc(name)}")'>See in Issues &rarr;</a></div>`:''):"<div class='cv-none'>none</div>"); };
 const pfWlCells=w=>[`<b>${esc(w.name)}</b><small>${esc(w.kind)}</small>`,wlStatus(w),(w.flags||[]).filter(f=>HOT_FLAGS.has(f)).map(f=>chip(f,true)).join('')||"<span class='cv-ok'>-</span>",w.internet?chip('Internet',true):'-',sevCount(w.issues)];
 function pfNs(n){
@@ -1840,6 +1840,10 @@ function issuesData(){
 }
 // Runtime evidence (core/runtime_priority.py): live confirmed raises the score; historical and
 // corroborated are badges only; runtime-only / unmatched confirmed are their own issues.
+// The one "fix these first" order, same as the CLI (core/runtime_priority.fix_first_key):
+// exploited live, then severity, then score (which carries reachability).
+const isLive=w=>!!(w.runtime&&w.runtime.level==='confirmed'&&w.runtime.fresh);
+const fixFirst=(a,b)=>isLive(b)-isLive(a)||SEV.indexOf(a.severity)-SEV.indexOf(b.severity)||(b.score||0)-(a.score||0);
 const rtBadge=w=>{ const t=w.runtime; if(!t) return '';
   const smp=(D.runtime_correlation||{}).demo?" <small title='From the mock scan&#39;s sample events, not a real sensor'>(sample)</small>":'';
   return rtBadge0(t)+smp; };
@@ -2033,15 +2037,13 @@ function posturePanel(){
       fixed nor still open.</div>`:''}`;
 }
 function priorityList(){
-  // Same order as the CLI brief (core/runtime_priority.fix_first_key): exploited live, severity, score.
-  const live=w=>!!(w.runtime&&w.runtime.level==='confirmed'&&w.runtime.fresh);
-  const top=[...(D.workload_issues||[])].sort((a,b)=>live(b)-live(a)||SEV.indexOf(a.severity)-SEV.indexOf(b.severity)||b.score-a.score)
-    .filter(w=>w.severity==='CRITICAL'||w.severity==='HIGH').slice(0,6);
+  const top=[...(D.workload_issues||[])].sort(fixFirst)
+    .filter(w=>isLive(w)||w.severity==='CRITICAL'||w.severity==='HIGH').slice(0,6);
   if(!top.length) return "<div class='fm'>No Critical or High severity issues.</div>";
   return top.map(w=>`<a class='findlink fl2' href='javascript:openIssueByGroup("${esc(w.aggregation_group)}")' title='Why it matters and how to fix it'
       style='border-left:3px solid var(--${w.severity.toLowerCase()})'>
     <span class='sev ${w.severity}'>${w.severity}</span>
-    <span class='fl-m'><b>${esc(w.title)}</b><small>${esc(w.workload)}${w.namespace?' · '+esc(w.namespace):''}</small></span>
+    <span class='fl-m'><b>${esc(w.title)}</b>${isLive(w)?' '+rtBadge(w):''}<small>${esc(w.workload)}${w.namespace?' · '+esc(w.namespace):''}</small></span>
     <span class='fl-s'>${(w.score||0).toFixed(0)}</span><span class='fl-go'>&rsaquo;</span></a>`).join('')
     + `<div class='fm' style='margin-top:.6rem'><a href='#issues'>See all ${(D.workload_issues||[]).length} issues &rarr;</a></div>`;
 }
@@ -3228,11 +3230,11 @@ const GLOSS=[['Pod','The smallest running unit: one or more containers that run 
  ['NetworkPolicy','A rule about which pods may talk to which. No rule means everyone can talk to everyone.'],['Ingress / LoadBalancer','The ways traffic from the internet reaches your apps.'],
  ['CVE','A publicly known security hole in software inside a container image.'],['Helm chart','A packaged set of Kubernetes files you install with one command.']];
 function startView(){
-  const iss=(D.workload_issues||[]).slice().sort((a,b)=>(b.score||0)-(a.score||0)), urgent=iss.filter(i=>['CRITICAL','HIGH'].includes(i.severity));
+  const iss=(D.workload_issues||[]).slice().sort(fixFirst), urgent=iss.filter(i=>isLive(i)||['CRITICAL','HIGH'].includes(i.severity));
   let pol=0; try{ pol=polCards().filter(c=>c.s[0]!=='ok').length; }catch(e){}
   const step=(n,done,t,body,acts)=>`<div class='st-step ${done?'done':''}'><span class='st-n'>${done?'✔':n}</span><div class='st-b'><h3>${t}</h3>${body}<div class='st-a'>${acts}</div></div></div>`;
   const btn=(l,js,p)=>`<button type='button' class='${p?'btn':'b-ghost'}' onclick='${js}'>${l}</button>`;
-  const top=urgent.slice(0,3).map(i=>`<div class='st-iss'><span class='sev ${i.severity}'>${i.severity}</span><b>${esc(i.title)}</b><small>${esc(i.workload)}</small></div>`).join('');
+  const top=urgent.slice(0,3).map(i=>`<div class='st-iss'><span class='sev ${i.severity}'>${i.severity}</span><b>${esc(i.title)}</b>${isLive(i)?' '+rtBadge(i):''}<small>${esc(i.workload)}</small></div>`).join('');
   return `<div class='panel'><h2>Welcome. Start here</h2><p class='b-help'>This tool <b>only reads</b> your cluster. It cannot change, delete or deploy anything, so you cannot break production by clicking around. Follow the steps in order; each one shows where you are.</p></div>
    ${step(1,true,'Look at what you have',`<p class='b-help'>The latest scan is <b>${esc(D.scan.name||D.scan.scan_id)}</b>: ${iss.length} thing(s) to fix, risk ${D.scan.cluster_risk??''}/10.</p>`,btn('Run a new scan',"location.hash='#tasks'")+btn('Switch scan',"location.hash='#scans'"))}
    ${step(2,!urgent.length,'Fix what is urgent first',urgent.length?`<p class='b-help'><b>${urgent.length}</b> serious issue(s). Highest first, because they are the ones an attacker can use. Each issue explains why, how to fix it and how to check.</p>${top}`:`<p class='b-help'>No critical or high issues.</p>`,btn('Open the issue list',"location.hash='#issues'",1))}
@@ -3283,7 +3285,7 @@ function incidentView(){
     <button class='btn' type='button' onclick='incPick()'>Investigate</button></div>
     ${w?'':`<div class='cv-dh'>Most worth a look</div><div class='tk-fields'>${quick.map(x=>`<button type='button' class='b-ghost' onclick='incOpen("${esc(x.id)}")'>${esc(x.name)} <small>${x.issues.n} issue(s)${x.internet?' · internet':''}</small></button>`).join('')}</div>`}</div>`;
   if(!w) return picker+(INC?`<div class='panel'><div class='cv-none'>${esc(INC)} is not a running workload in this scan.</div></div>`:'');
-  const issues=(D.workload_issues||[]).filter(i=>i.workload_name===w.name&&(i.namespace||'')===(w.namespace||'')).sort((a,b)=>(b.score||0)-(a.score||0));
+  const issues=(D.workload_issues||[]).filter(i=>i.workload_name===w.name&&(i.namespace||'')===(w.namespace||'')).sort(fixFirst);
   const evs=cvRows('events').filter(e=>(e.namespace||'')===(w.namespace||'')&&String(e.object||'').split('/')[1]&&String(e.object).split('/')[1].startsWith(w.name)).slice(0,8);
   const chg=((D.changes||{}).items||[]).filter(c=>c.name===w.name&&(c.namespace||'')===(w.namespace||''));
   const paths=((D.attack_path||{}).resource_paths||[]).filter(p=>(p.steps||[]).some(s=>s.node===w.name||String(s.node).startsWith(w.name+'-'))).slice(0,3);
