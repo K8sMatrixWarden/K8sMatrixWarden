@@ -248,12 +248,25 @@ def _coredns_write(rule, ev, scope):
             break
 
 
-def _grants(message, verbs, resources):
+#: Cluster-scoped resources: a namespaced Role cannot grant them, even with `resources: ["*"]`.
+_CLUSTER_SCOPED = {"nodes", "nodes/proxy", "persistentvolumes", "certificatesigningrequests",
+                   "certificatesigningrequests/approval", "validatingwebhookconfigurations",
+                   "mutatingwebhookconfigurations", "namespaces", "clusterroles",
+                   "clusterrolebindings"}
+
+
+def _grants(message, verbs, resources, any_name=False):
     """A rule factory: flag any non-built-in role that grants one of `verbs` on one of
-    `resources`. A `*` in the role counts, because it really does grant the verb."""
+    `resources`. A `*` in the role counts, because it really does grant the verb. A Role
+    cannot grant cluster-scoped resources. With `any_name`, the message claims the grant
+    covers every object, so a rule limited by `resourceNames` does not count."""
     def _check(rule, ev, scope):
         for cr in _roles(ev):
+            if cr.get("kind") == "Role" and set(resources) <= _CLUSTER_SCOPED:
+                continue
             for r in _rule_grants(cr.get("rules", []), verbs=verbs, resources=resources):
+                if any_name and r.get("resourceNames"):
+                    continue
                 yield rule.finding(ref(cr), message, blast_radius=_blast(cr), evidence={"rule": r})
                 break
     return _check
@@ -367,7 +380,7 @@ class RbacIdentityShard(DomainShard):
             Rule("rbac-sa-token-create", "Role can mint ServiceAccount tokens", self.name,
                  ["ClusterRole", "Role"], S.HIGH, DM.RBAC,
                  _grants("role can request tokens for any ServiceAccount, and so act as it",
-                         ["create"], ["serviceaccounts/token"]),
+                         ["create"], ["serviceaccounts/token"], any_name=True),
                  mitre=[M(T.CREDENTIAL_ACCESS, "T1528", "Access container service account")],
                  owasp="K03", cis=["5.1.13"], evidence_needs=need),
         ]

@@ -56,3 +56,20 @@ def test_namespaced_role_gets_namespace_blast_radius():
 def test_clusterrole_keeps_cluster_blast_radius():
     out = _run("rbac-wildcard-verbs", [_cr("super-role")])
     assert out[0].blast_radius.label == "Cluster-wide"
+
+
+def test_namespaced_role_cannot_grant_nodes_proxy():
+    # Goat's secret-reader: resources ["*"] in a Role does not reach cluster-scoped nodes/proxy.
+    role = _cr("secret-reader", verbs=("get", "list"), kind="Role", ns="big-monolith")
+    assert _run("rbac-node-proxy", [role]) == []
+    assert len(_run("rbac-node-proxy", [_cr("node-reader", verbs=("get",))])) == 1
+
+
+def test_token_create_limited_by_resource_names_is_not_any_serviceaccount():
+    # calico-node may mint a token for calico-cni-plugin only.
+    cr = {"kind": "ClusterRole", "metadata": {"name": "calico-node"},
+          "rules": [{"verbs": ["create"], "resources": ["serviceaccounts/token"],
+                     "resourceNames": ["calico-cni-plugin"]}]}
+    assert _run("rbac-sa-token-create", [cr]) == []
+    assert len(_run("rbac-sa-token-create",
+                    [_cr("minter", verbs=("create",), resources=("serviceaccounts/token",))])) == 1

@@ -28,10 +28,19 @@ def _env_var_secrets(rule, ev, scope):
                             evidence={"env": e.get("name")})
 
 
+#: References to where a credential lives, not the credential: `tokenFile`, `secretName`,
+#: `passwordRef`, and file paths such as /var/run/secrets/.../token.
+_REF_RE = re.compile(r"\b\w*(?:file|path|name|ref)\b|(?:/[\w.-]+)+", re.I)
+
+
+def _mentions_credential(text: str) -> bool:
+    return bool(_CRED_RE.search(_REF_RE.sub(" ", text)))
+
+
 def _configmap_credentials(rule, ev, scope):
     for cm in ev.get("ConfigMap"):
         for k, v in (cm.get("data", {}) or {}).items():
-            if _CRED_RE.search(k) or _CRED_RE.search(str(v)):
+            if _mentions_credential(k) or _mentions_credential(str(v)):
                 yield rule.finding(ref(cm), f"ConfigMap key '{k}' looks like a hardcoded "
                                    f"credential", evidence={"key": k})
                 break
