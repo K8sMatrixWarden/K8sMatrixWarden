@@ -217,6 +217,17 @@ class WebApp:
                           "lock": threading.Lock()}
         return self._deps
 
+    def _grype_db(self, st: dict) -> dict:
+        """`grype db status` re-checks the whole database (seconds), so remember a valid answer until
+        the database is updated here or ten minutes pass."""
+        import time
+        from ..core import tool_install as ti
+        at, db = st.get("db") or (0.0, {})
+        if time.time() - at > 600:
+            db = ti.grype_db_status()
+            st["db"] = (time.time(), db) if db.get("state") == "valid" else None
+        return db
+
     def _api_deps(self, method: str, action: str, body: bytes) -> Response:
         """Dependency manager: SBOM per running image, vulnerabilities on it, and what is really loaded.
         Building SBOMs pulls images and observing runs read-only commands inside pods, both only when asked."""
@@ -224,6 +235,8 @@ class WebApp:
         import time
         from concurrent.futures import ThreadPoolExecutor
         from ..core import dependencies as dp
+        from ..core import dep_watch as dw
+        from ..core import node_agent as na
         from ..core import tool_install as ti
         if method != "POST":
             return _json({"error": "Use POST."}, 405)
@@ -248,22 +261,27 @@ class WebApp:
                     ok = all(v.get("ok") for v in res.values())          # True when names is empty
                     if ok and ti.resolve("grype"):          # warm/refresh grype's DB
                         res["grype-db"] = ti.warm_grype_db()
+                        st.pop("db", None)                          # new database: both caches are stale
+                        store.forget_vulnerabilities()
                     st["install"] = {"state": "done" if ok else "error", "result": res}
                 threading.Thread(target=do_install, daemon=True).start()
             return _json({"started": names, "install": st.get("install"), "tools": store.tools(), "db": db})
         try:
-            pods = self.p.make_collector(mock=False).collect({"Pod"}, Scope(ScopeLevel.CLUSTER)).get("Pod")
+            collector = self.p.make_collector(mock=False)
+            pods = collector.collect({"Pod"}, Scope(ScopeLevel.CLUSTER)).get("Pod")
         except Exception as exc:                                    # no cluster is a state, not a crash
             msg = "Could not read the cluster: " + str(exc).splitlines()[0][:160]
             # `images` still reports tool status (cluster-independent) so the tab renders and
             # the install state is visible even with no cluster; the rest genuinely need pods.
             if action == "images":
                 return _json({"tools": store.tools(), "images": [], "install": st.get("install"),
-                              "db": ti.grype_db_status(), "error": msg})
+                              "db": self._grype_db(st), "error": msg})
             return _json({"error": msg}, 502)
         imgs = {i["key"]: i for i in dp.inventory(pods)}
         key = data.get("key", "")
         if action == "images":
+            agent = collector.pod_logs(na.NAMESPACE, na.SELECTOR, since_seconds=7200, tail_lines=100000)
+            dw.record(self.reports_dir, na.parse(agent), list(imgs.values()))
             rows = []
             for i in imgs.values():
                 obs = st["observed"].get(i["key"])
@@ -271,7 +289,7 @@ class WebApp:
                              "pods": len(i["pods"]), "sbom": store.has(i["key"]), "job": st["jobs"].get(i["key"]),
                              "observed": bool(obs), "observedAt": obs["at"] if obs else None})
             return _json({"tools": store.tools(), "images": rows, "install": st.get("install"),
-                          "db": ti.grype_db_status()})
+                          "db": self._grype_db(st), "watch": dict(dw.summary(self.reports_dir), agents=len(agent))})
         if action == "generate":
             keys = list(imgs) if data.get("all") else [k for k in (data.get("keys") or [key]) if k in imgs]
             todo = [k for k in keys if not store.has(k) and (st["jobs"].get(k) or {}).get("state") != "running"]
@@ -293,7 +311,9 @@ class WebApp:
             if not sb:
                 return _json({"error": "No SBOM for this image yet. Build it first."}, 404)
             obs = st["observed"].get(key)
-            rep = dp.report(sb, store.vulnerabilities(key), set(obs["files"]) if obs else None)
+            loads = dw.load(self.reports_dir).get(key, {})
+            seen = set(obs["files"] if obs else []) | set(loads)
+            rep = dp.report(sb, store.vulnerabilities(key), seen if obs or loads else None, loads)
             rep["image"] = {k: img[k] for k in ("key", "image", "workloads", "pinned")}
             rep["observation"] = {"at": obs["at"], "pods": obs["pods"]} if obs else None
             return _json(rep)

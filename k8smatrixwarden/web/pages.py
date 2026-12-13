@@ -2218,9 +2218,9 @@ const NET_HELP={
 let DP={imgs:null,tools:{},db:{},sel:null,rep:null,f:'fix',q:'',res:null,busy:'',err:'',timer:null,open:{},install:null,installTried:false};
 const dpPost=async(a,b)=>{ const r=await fetch('/api/deps/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}); const d=await r.json().catch(()=>({error:'Bad reply'})); if(!r.ok) throw new Error(d.error||'Failed'); return d; };
 function depsView(){ setTimeout(dpInit,0); return `<div id='dp-root'><div class='panel'><div class='bd-none'>Loading…</div></div></div>`; }
-async function dpInit(){ if(DP.imgs) return dpRender(); await dpLoad(); }
+async function dpInit(){ if(DP.imgs&&!DP.err) return dpRender(); await dpLoad(); }
 async function dpLoad(){
-  try{ const d=await dpPost('images'); DP.imgs=d.images; DP.tools=d.tools; DP.db=d.db||{}; DP.install=d.install; DP.err=d.error||''; }
+  try{ const d=await dpPost('images'); DP.imgs=d.images; DP.tools=d.tools; DP.db=d.db||{}; DP.install=d.install; DP.err=d.error||''; DP.watch=d.watch||{}; }
   catch(e){ DP.err=e.message; DP.imgs=DP.imgs||[]; }
   // syft/grype ship with the tool: provision them once, automatically, the first time they're missing.
   const missing=!DP.tools.syft||!DP.tools.grype;
@@ -2244,10 +2244,17 @@ function dpRender(){
   const head=`<div class='panel rt-head'><div><h2>Dependencies</h2><small class='fm'>Every image your pods run, what is inside it, which parts are vulnerable, and which parts the container really loads.</small></div>
     <div class='rt-row'><button class='btn' type='button' onclick='dpBuild(true)' ${miss.length||DP.busy?'disabled':''}>Build SBOMs for all images</button></div></div>
     ${dpToolsBox(miss)}
+    ${dpWatchBox()}
     ${DP.err?`<div class='bd-todo bad'><div><b>${esc(DP.err)}</b></div></div>`:''}
     <div class='panel'><label class='rt-l'>Where does a package run?<input id='dp-q' value='${esc(DP.q)}' placeholder='log4j, openssl, curl…' onkeydown='if(event.key==="Enter")dpSearch()'><small>Searches the SBOMs already built. ${im.filter(i=>i.sbom).length} of ${im.length} images have one.</small></label>${DP.res?dpResults():''}</div>`;
-  const list=im.length?im.map(i=>`<button type='button' class='bd-row ${DP.sel===i.key?'on':''}' onclick='dpOpen("${esc(i.key)}")'><span class='bd-rt'><b>${esc(i.image.split('/').pop())}</b><small>${dpWl(i)}</small></span>${dpChip(i)}</button>`).join(''):`<div class='bd-none'>No running images found. Scan a cluster first.</div>`;
-  el.innerHTML=`${head}<div class='dp-grid'><aside class='panel dp-list'><div class='bd-lh'>Running images <small>${im.length}</small></div>${list}</aside><main class='panel dp-main' id='dp-main'>${dpMain()}</main></div>`;
+  const list=im.length?im.map(i=>`<button type='button' class='bd-row ${DP.sel===i.key?'on':''}' onclick='dpOpen("${esc(i.key)}")'><span class='bd-rt'><b>${esc(i.image.split('/').pop())}</b><small>${dpWl(i)}</small></span>${dpChip(i)}</button>`).join(''):`<div class='bd-none'>${DP.err?'Images could not be listed. Fix the problem above, then reopen this page.':'No running images found in the cluster.'}</div>`;
+  el.innerHTML=`${head}<div class='dp-grid'><aside class='panel dp-list'><div class='bd-lh'>Running images <small>${DP.err&&!im.length?'unknown':im.length}</small></div>${list}</aside><main class='panel dp-main' id='dp-main'>${dpMain()}</main></div>`;
+}
+function dpWatchBox(){
+  const w=DP.watch||{}, last=w.last?', last '+esc(w.last.slice(0,19).replace('T',' ')):'';
+  const agent=w.agents?`<span class='cv-st ok'>node agent on ${w.agents} node(s)</span> ${w.seen} file load(s) recorded${last}. No file list is pushed to the cluster.`
+    :`To record what containers load without exec, install the node agent (needs root and the host PID namespace): <code>python3 -m k8smatrixwarden.core.node_agent | kubectl apply -f -</code>`;
+  return `<div class='panel'><div class='bd-env'><b>Library-load tracking</b> ${agent}</div></div>`;
 }
 function dpToolsBox(miss){
   const T=DP.tools||{}, db=DP.db||{}, ins=DP.install, running=ins&&ins.state==='running';
@@ -2288,9 +2295,9 @@ async function dpOpen(key){
 }
 async function dpObserve(){
   if(!confirm('This runs read-only commands inside up to 3 pods of this image (it reads /proc to see which files are loaded). Nothing is changed. It needs permission to exec into pods. Continue?')) return;
-  DP.busy='observe'; dpRender();
-  try{ const d=await dpPost('observe',{key:DP.sel,confirm:'observe'}); DP.err=d.observed?'':'Could not observe: '+d.pods.map(p=>p.error).filter(Boolean).join('; ')+'. Images without a shell cannot be observed this way.'; }catch(e){ DP.err=e.message; }
-  DP.busy=''; await dpLoad(); await dpOpen(DP.sel);
+  DP.busy='observe'; dpRender(); let err='';
+  try{ const d=await dpPost('observe',{key:DP.sel,confirm:'observe'}); if(!d.observed) err=d.pods.length?'Could not observe: '+d.pods.map(p=>p.error).filter(Boolean).join('; ')+'. The check cannot see into an image without a shell, or a process running as a different user; the node agent can.':'No pod of this image is running right now, so there is nothing to look inside. Anything already recorded is still shown.'; }catch(e){ err=e.message; }
+  DP.busy=''; await dpLoad(); await dpOpen(DP.sel); DP.err=err; dpRender();
 }
 async function dpExport(fmt){ try{ const r=await fetch('/api/deps/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:DP.sel,format:fmt})}); if(!r.ok) throw new Error((await r.json()).error); const b=await r.blob(); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='sbom-'+fmt+'.json'; a.click(); }catch(e){ DP.err=e.message; dpRender(); } }
 const DPUSE={'in-use':['ok','in use'],'in-running-archive':['ok','inside a running jar'],'not-seen':['info','not seen'],'cannot-tell':['info','cannot tell'],'not-observed':['info','not checked']};
@@ -2308,15 +2315,15 @@ function dpMain(){
   return `<div class='bd-ih'><div><b>${esc(r.image.image)}</b><small>${esc(s.distro)} · used by ${dpWl(r.image)}</small></div><button class='bd-btn' type='button' onclick='dpExport("cyclonedx-json")'>Export CycloneDX</button><button class='bd-btn' type='button' onclick='dpExport("spdx-json")'>Export SPDX</button></div>
    <div class='dp-tiles'>${tile(s.packages,'packages')}${tile(s.direct+' / '+s.indirect,'direct / indirect')}${tile(s.vulnerable,'vulnerable',s.vulnerable?'r':'')}${tile(s.observed?s.inUse:'—','in use at runtime')}${tile(s.observed?s.fixFirst:'—','vulnerable and in use',s.fixFirst?'r':'')}</div>
    ${s.vulnError?`<div class='bd-todo bad'><div><b>Vulnerability match failed</b><small>${esc(s.vulnError)}</small></div></div>`:''}
-   <div class='bd-env'>${obs?`Runtime check ${esc(obs.at)} on ${obs.pods.filter(p=>p.ok).length} pod(s). A package that is <b>not seen</b> is not proven unused: Python and Node modules and files read once at startup cannot be seen this way.`:`Presence is not use. Check which of these packages the container really loads.`} <button class='btn' type='button' onclick='dpObserve()' ${DP.busy==='observe'?'disabled':''}>${DP.busy==='observe'?'Checking…':obs?'Check again':'Check what is in use'}</button></div>
+   <div class='bd-env'>${obs?`Runtime check ${esc(obs.at)} on ${obs.pods.filter(p=>p.ok).length} pod(s). A package that is <b>not seen</b> is not proven unused: Python and Node modules and files read once at startup cannot be seen this way.`:s.observed?`Usage comes from files this image has been seen loading. <b>Not seen yet</b> does not mean unused.`:`Presence is not use. Check which of these packages the container really loads.`} <button class='btn' type='button' onclick='dpObserve()' ${DP.busy==='observe'?'disabled':''}>${DP.busy==='observe'?'Checking…':obs?'Check again':'Check what is in use'}</button></div>
    ${DP.err?`<div class='bd-todo bad'><div><b>${esc(DP.err)}</b></div></div>`:''}
    <div class='dp-f'>${f('fix','Fix first')}${f('vuln','Vulnerable')}${f('use','In use')}${f('unseen','Not seen')}${f('direct','Direct')}${f('all','All')}</div>
    ${rows.length?rows.slice(0,300).map(dpRow).join(''):`<div class='bd-none'>${F==='fix'&&!s.observed?'Run the runtime check to see which vulnerable packages are really loaded.':'Nothing matches this filter.'}</div>`}${rows.length>300?`<div class='bd-none'>+${rows.length-300} more. Narrow the filter.</div>`:''}`;
 }
 function dpRow(p){
-  const [c,l]=DPUSE[p.usage]||['info',p.usage], k='p'+p.id, op=DP.open[k];
+  const [c,l]=p.usage==='not-seen'&&!(DP.rep||{}).observation?['info','not seen yet']:DPUSE[p.usage]||['info',p.usage], k='p'+p.id, op=DP.open[k];
   const sev=p.worst?`<span class='sev ${esc(p.worst.toUpperCase())}'>${esc(p.worst)}</span>`:'';
-  const v=op?`<div class='dp-d'>${p.vulns.map(x=>`<div><b>${esc(x.id)}</b> ${esc(x.severity)}${x.kev?' · <b>known exploited</b>':''}${x.fixedIn.length?' · fixed in '+esc(x.fixedIn.join(', ')):' · no fix yet'}</div>`).join('')}${p.neededBy.length?`<div>Needed by: ${p.neededBy.map(esc).join(', ')}</div>`:''}${p.needs.length?`<div>Needs: ${p.needs.map(esc).join(', ')}</div>`:''}<div class='fm'>${p.paths.slice(0,2).map(esc).join(' · ')}</div></div>`:'';
+  const v=op?`<div class='dp-d'>${p.vulns.map(x=>`<div><b>${esc(x.id)}</b> ${esc(x.severity)}${x.kev?' · <b>known exploited</b>':''}${x.fixedIn.length?' · fixed in '+esc(x.fixedIn.join(', ')):' · no fix yet'}</div>`).join('')}${p.neededBy.length?`<div>Needed by: ${p.neededBy.map(esc).join(', ')}</div>`:''}${p.needs.length?`<div>Needs: ${p.needs.map(esc).join(', ')}</div>`:''}${p.seen?`<div>Seen loading: first ${esc(p.seen[0].slice(0,19).replace('T',' '))}, last reported ${esc(p.seen[1].slice(0,19).replace('T',' '))} UTC</div>`:''}<div class='fm'>${p.paths.slice(0,2).map(esc).join(' · ')}</div></div>`:'';
   return `<div class='dp-r'><button type='button' class='dp-rb' onclick='DP.open["${k}"]=!DP.open["${k}"];dpRender()'><b>${esc(p.name)}</b><small>${esc(p.version)} · ${esc(p.type)}</small><span class='cv-st info'>${DPKIND[p.kind]}</span><span class='cv-st ${c}'>${l}</span>${sev}</button>${v}</div>`;
 }
 /* ---- Runtime: what is deployed, a guided way to add a rule, and Falco itself --------------------
@@ -2335,7 +2342,7 @@ async function rtInit(){
   rtRefresh(); const s=await rtApi('falco-status'); if(s._ok||s.state){ RT.status=s; } rtRefresh();
 }
 function rtRefresh(){ const r=$('#rt-root'); if(r) r.innerHTML=rtShell(); }
-function rtTab(t){ RT.tab=t; if(t==='create'&&!RT.spec){ RT.spec=rtNewSpec(); } rtRefresh(); if(t==='falco'&&!RT.plan) rtPlan(); if(t==='coverage'&&!RT.cov) rtLoadCov(); if(t==='agents'&&!RT.agents) rtLoadAgents(); }
+function rtTab(t){ RT.tab=t; if(t==='create'&&!RT.spec){ RT.spec=rtNewSpec(); } rtRefresh(); if(t==='falco'&&!RT.plan) rtPlan(); if(t==='coverage'&&(!RT.cov||RT.cov.error)) rtLoadCov(); if(t==='agents'&&!RT.agents) rtLoadAgents(); }
 const rtStateChip=s=>!s?"<span class='cv-st warn'>checking Falco…</span>":({healthy:['ok','running'],partial:['warn','partly covered'],unhealthy:['bad','not working'],'not-installed':['warn','not installed'],unreachable:['warn','cluster not reachable']}[s.state]||['warn',s.state]).reduce((a,b)=>`<span class='cv-st ${a}'>Falco: ${b}</span>`);
 function rtShell(){
   const tabs=[['overview','Overview'],['rules','Rules'],['create','Create a rule'],['coverage','Coverage'],['agents','Agents'],['falco','Falco']];
@@ -2465,10 +2472,11 @@ async function rtEngine(){ RT.engine={available:true,ok:null,output:'Asking Falc
 function rtAddEvent(){ const l=($('#rt-ev')||{}).value||'', x=($('#rt-evx')||{}).value; if(!l.trim()) return; RT.customEv.push({label:'Your event '+(RT.customEv.length+1),lines:l,expected:x===''?null:x==='true'}); rtTest(); }
 async function rtSave(){ const d=await rtApi('save',{spec:RT.spec}); if(!d._ok){ RT.msg=d.error||'Could not save.'; } else { RT.cat=Object.assign(RT.cat||{},{custom:d.custom}); RT.msg='Saved. Open the Falco tab to deploy it.'; } const e=$('#rt-gen'); if(e) e.innerHTML=rtGenHTML(); }
 /* ---- Coverage: attacker goals and Falco's own health ---- */
-async function rtLoadCov(){ const c=await rtApi('coverage',{}); if(c._ok) RT.cov=c; rtRefresh(); }
+async function rtLoadCov(){ const c=await rtApi('coverage',{}); RT.cov=c._ok?c:{error:c.error||'Could not work out coverage.'}; rtRefresh(); }
 async function rtLoadHealth(){ RT.health={state:'loading'}; rtRefresh(); RT.health=await rtApi('health',{hours:24}); rtRefresh(); }
 function rtCoverageHTML(){
   const c=RT.cov; if(!c) return `<div class='panel'><div class='cv-none'>Working out coverage…</div></div>`;
+  if(c.error) return `<div class='panel'><div class='bd-todo bad'><div><b>${esc(c.error)}</b></div></div><button class='bd-btn' type='button' onclick='rtLoadCov()'>Try again</button></div>`;
   const h=RT.health; const hh=!h?`<button class='btn' type='button' onclick='rtLoadHealth()'>Check Falco's health</button>`:h.state==='loading'?"<div class='cv-none'>Reading Falco's logs…</div>":h.error?`<div class='bd-todo bad'><div><b>Could not check</b><small>${esc(h.error)}</small></div></div>`
     :`<div class='${h.state==='healthy'?'bd-good':'bd-todo bad'}'><div><b>${esc(h.message)}</b></div></div>${(h.pods||[]).map(p=>`<div class='bd-fl'><b>${esc(p.pod)}</b><small>${p.alerts} alert(s), ${p.dropped_events} dropped event(s)${p.last_alert?', last '+esc(p.last_alert):''}</small>${p.errors.map(e=>`<small class='rt-pre'>${esc(e)}</small>`).join('')}</div>`).join('')}<button class='bd-btn' type='button' onclick='rtLoadHealth()'>Check again</button>`;
   return `<div class='panel'><h2>Attacker goals covered</h2><p class='bd-note'>Only rules that are watching right now count: K8sMatrixWarden's own, Falco's defaults while Falco is running, and your rules once deployed. Saved-but-not-deployed rules are shown separately.</p>

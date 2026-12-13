@@ -607,6 +607,24 @@ class LiveEvidenceCollector(EvidenceCollector):
                 return out
         return {}
 
+    def pod_logs(self, namespace: str, selector: str, since_seconds: int, tail_lines: int) -> dict:
+        """{pod name: log text} for the pods matching `selector`. Read-only; {} when none or unreadable."""
+        core = self._client.CoreV1Api(self._api)
+        try:
+            items = core.list_namespaced_pod(namespace, label_selector=selector,
+                                             _request_timeout=self._REQUEST_TIMEOUT).items or []
+        except Exception:
+            return {}
+        out = {}
+        for pod in items:
+            try:
+                out[pod.metadata.name] = log_text(core.read_namespaced_pod_log(
+                    pod.metadata.name, namespace, since_seconds=since_seconds, tail_lines=tail_lines,
+                    _request_timeout=self._REQUEST_TIMEOUT))
+            except Exception:
+                continue
+        return out
+
     def _read_falco_pod_log(self, core, name: str, namespace: str,
                             since_seconds: int, tail_lines: int):
         """Read one Falco pod's log. Falco pods often run several containers

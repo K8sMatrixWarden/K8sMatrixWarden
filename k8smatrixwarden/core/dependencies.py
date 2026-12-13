@@ -18,11 +18,14 @@ is *indirect*. Where the ecosystem records no relationships the answer is "unkno
 """
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
+import posixpath
 import re
 import subprocess
+import time
 from typing import Callable, Optional
 
 from .image_scan import parse_grype, running_images
@@ -36,6 +39,9 @@ _SEV_RANK = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1, "Negligible": 0, "
 # Reads only. Lists the files each process has mapped or open and its command line.
 OBSERVE_SCRIPT = (
     "for p in /proc/[0-9]*; do "
+    # not this check itself: its shell and helpers would otherwise count the image's sh and libc as in use
+    "[ \"${p#/proc/}\" = \"$$\" ] && continue; "
+    "read -r s 2>/dev/null < $p/stat || continue; set -- ${s##*\") \"}; [ \"$2\" = \"$$\" ] && continue; "
     "echo \"C $(tr '\\0' ' ' < $p/cmdline 2>/dev/null)\"; "
     "awk '$6 ~ /^\\// {print \"F \" $6}' $p/maps 2>/dev/null; "
     "for f in $p/fd/*; do l=$(readlink \"$f\" 2>/dev/null); case \"$l\" in /*) echo \"F $l\";; esac; done; "
@@ -72,6 +78,10 @@ def normalize(doc: dict) -> dict:
         paths = sorted({l.get("path") for l in loc if l.get("path")})
         nested = any((l.get("accessPath") or "").startswith((l.get("path") or "\0") + ":") for l in loc)   # a jar inside a jar
         files = [f.get("path") for f in (meta.get("files") or []) if isinstance(f, dict) and f.get("path")]
+        # Python's RECORD lists files relative to site-packages; processes open absolute paths.
+        base = next((posixpath.dirname(posixpath.dirname(p)) for p in paths if ".dist-info/" in p or ".egg-info/" in p), "")
+        if base:
+            files = [posixpath.normpath(posixpath.join(base, f)) for f in files]       # join keeps absolute ones
         typ = a.get("type") or ""
         pid = a.get("id")
         if typ not in typed_with_rels:
@@ -132,7 +142,16 @@ class SbomStore:
             return None
 
     def vulnerabilities(self, key: str) -> dict:
-        """Grype over the stored SBOM: {matches, dbBuilt} or {error}."""
+        """Grype over the stored SBOM: {matches, dbBuilt} or {error}. A good answer is saved beside the
+        SBOM and reused for a week, or until the database is updated from the dashboard."""
+        saved = self.path(key).replace(".syft.json", ".grype.json")
+        try:
+            at = os.path.getmtime(saved)
+            if at >= os.path.getmtime(self.path(key)) and time.time() - at < 7 * 86400:
+                with open(saved) as fh:
+                    return json.load(fh)
+        except (OSError, ValueError):
+            pass
         grype = _resolve_tool(self.grype)
         if grype is None:
             return {"error": "grype is not installed. Install it from the Dependencies tab."}
@@ -141,9 +160,20 @@ class SbomStore:
                              text=True, encoding="utf-8", errors="replace", timeout=self.timeout)
             if proc.returncode != 0:
                 return {"error": (proc.stderr or "grype failed").strip()[-300:]}
-            return parse_grype(json.loads(proc.stdout))
+            found = parse_grype(json.loads(proc.stdout))
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return {"error": str(exc)[:300]}
+        try:
+            with open(saved, "w") as fh:
+                json.dump(found, fh)
+        except (OSError, TypeError):
+            pass                                                 # not saved: the next open re-runs grype
+        return found
+
+    def forget_vulnerabilities(self) -> None:
+        """Drop every saved grype answer (the vulnerability database changed)."""
+        for f in glob.glob(os.path.join(self.cache_dir, "*.grype.json")):
+            os.remove(f)
 
     def export(self, key: str, fmt: str = "cyclonedx-json") -> Optional[str]:
         """The SBOM in a standard format (CycloneDX or SPDX), converted by Syft from the stored one."""
@@ -190,7 +220,8 @@ def inventory(pods: list[dict]) -> list[dict]:
             if wl not in img["workloads"]:
                 img["workloads"].append(wl)
             img["pods"].append({"namespace": md.get("namespace", ""), "name": md.get("name", ""),
-                                "container": cs.get("name", ""), "running": "running" in (cs.get("state") or {})})
+                                "container": cs.get("name", ""), "id": (cs.get("containerID") or "").split("://")[-1],
+                                "running": "running" in (cs.get("state") or {})})
     return [{"key": sbom_key(i), **i} for i in imgs.values()]
 
 
@@ -226,7 +257,7 @@ def usage_of(pkg: dict, observed: Optional[set]) -> str:
     return "not-seen"
 
 
-def report(sbom: dict, vulns: dict, observed: Optional[set]) -> dict:
+def report(sbom: dict, vulns: dict, observed: Optional[set], loads: Optional[dict] = None) -> dict:
     """Packages with their worst vulnerability and usage, plus a summary that puts the fix-first set on top."""
     by_pkg: dict[tuple, list] = {}
     for m in (vulns or {}).get("matches", []):
@@ -236,8 +267,10 @@ def report(sbom: dict, vulns: dict, observed: Optional[set]) -> dict:
         ms = by_pkg.get((p["name"], p["version"]), [])
         worst = max((m["severity"] for m in ms), key=lambda s: _SEV_RANK.get(s, 0), default="")
         use = usage_of(p, observed)
+        times = [loads[f] for f in (*p["files"], *p["paths"]) if f in loads] if loads else []
         rows.append({**{k: p[k] for k in ("id", "name", "version", "type", "purl", "kind", "neededBy", "needs", "paths")},
-                     "usage": use, "worst": worst, "vulns": [{"id": m["id"], "severity": m["severity"], "fixedIn": m["fixedIn"],
+                     "usage": use, "worst": worst,
+                     "seen": [min(t[0] for t in times), max(t[1] for t in times)] if times else None, "vulns": [{"id": m["id"], "severity": m["severity"], "fixedIn": m["fixedIn"],
                                                               "fixState": m["fixState"], "kev": m["knownExploited"],
                                                               "epss": m["epss"]} for m in
                                                              sorted(ms, key=lambda m: -_SEV_RANK.get(m["severity"], 0))][:25]})

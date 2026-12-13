@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/python-3.10%2B-blue"/>
   <img src="https://img.shields.io/badge/deps-zero%20(stdlib%20core)-brightgreen"/>
   <img src="https://img.shields.io/badge/rules-55-orange"/>
-  <img src="https://img.shields.io/badge/tests-987%20passing-success"/>
+  <img src="https://img.shields.io/badge/tests-995%20passing-success"/>
   <img src="https://img.shields.io/badge/license-see%20LICENSE-lightgrey"/>
 </p>
 
@@ -367,7 +367,7 @@ front of the port before exposing it.
 
 **Python 3.10 through 3.14, and nothing else.** The core engine imports only the standard
 library, so no dependency can lag a new Python release. The 3.10 floor comes from the
-optional extras, not the engine. Verified on 3.11 and 3.14 with 987 of 987 tests passing.
+optional extras, not the engine. Verified on 3.11 and 3.14 with 995 of 995 tests passing.
 **3.11 or 3.12 is the safest choice** for a real deployment.
 
 ```bash
@@ -384,6 +384,25 @@ for managed clusters.
 **[Getting Started, Part III](GETTING-STARTED.md#part-iii-connecting-to-a-real-cluster)**
 covers all of that from scratch.
 
+### Library-load tracking (no exec, prototype)
+
+The runtime check above needs `pods/exec`, sees one moment, and cannot read a process that runs
+as a different user from the exec session. The node agent avoids all three:
+
+```bash
+python -m k8smatrixwarden.core.node_agent | kubectl apply -f -
+```
+
+One pod per node reads the host's `/proc` every minute and prints only files it has not reported,
+for each container. *Dependencies* reads those lines and marks what was loaded. Nothing grows with
+the number of images and nothing is redeployed when they change. Load events are inventory, not
+attacks, and never reach the alert feed or risk score.
+
+It runs as root with the host PID namespace and `SYS_PTRACE`, so treat it as privileged software.
+**Limits:** a process that starts and exits between passes is missed; a jar inside a jar shows only
+as the outer jar; Python modules loaded from cached `.pyc` files are not detected; *not seen yet*
+does not mean unused; loads of a container that is deleted before *Dependencies* is opened are lost.
+
 ---
 
 ## Validation status
@@ -397,8 +416,9 @@ covers all of that from scratch.
 | All 7 report formats, the dashboard | Tested |
 | Secure-design builder | Tested, including against a real cluster (generated manifests applied and violations rejected) |
 | Runtime rules workbench | Tested (rule generation and simulation); Falco deploy exercised on a local cluster |
-| Dependencies (SBOM, vulnerabilities, runtime use) | Unit-tested parsing; end to end on a live cluster not yet re-verified |
-| Test suite | 987 passing, 0 failures |
+| Dependencies (SBOM, vulnerabilities, runtime use) | Tested end to end on a local cluster (minikube, emulated amd64 images) |
+| Library-load tracking (node agent) | Prototype: tested on one single-node cluster; not tested at scale |
+| Test suite | 995 passing, 0 failures |
 
 Two reported numbers are worth understanding before reading a report:
 
