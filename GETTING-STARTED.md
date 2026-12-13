@@ -351,7 +351,7 @@ cd K8sMatrixWarden
 Run the test suite first. Always run this before reporting a problem.
 
 ```bash
-python -m tests.run_tests     # bundled stdlib runner, no pytest needed
+python -m tests.run_tests     # bundled runner, no pytest needed (PyYAML for the manifest tests)
 python -m pytest tests/       # also works
 ```
 
@@ -2057,7 +2057,7 @@ The policy lives in `core/explain.py` as `CONFIDENCE_POLICY` and is enforced by
 |---|---|
 | `K8sMatrixWarden-doc.html` | Complete technical reference. One self-contained searchable page covering architecture and design decisions, risk-scoring mathematics, all 7 shard rule catalogs, MITRE, OWASP and CIS coverage, the full CLI flag reference, configuration, live cluster setup, the runtime correlation layer, known limitations, and troubleshooting. |
 | `README.md` | Feature overview and product positioning |
-| `python -m tests.run_tests` | The full test suite, 995 tests, no external test framework required |
+| `python -m tests.run_tests` | The full test suite, 995 tests, no external test framework required (the manifest tests need PyYAML) |
 
 
 ## Everyday use: check, accept risks, tell the team

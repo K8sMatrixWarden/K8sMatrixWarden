@@ -442,7 +442,7 @@ New MITRE technique? Add its id to `taxonomy/attack_for_containers.json` and tag
 it. New framework? Add a `cis:`, `nsa_cisa:`, or `owasp:` tag.
 
 ```bash
-python -m tests.run_tests     # bundled stdlib runner, no pytest needed
+python -m tests.run_tests     # bundled runner, no pytest needed (PyYAML for the manifest tests)
 python -m pytest tests/       # also works
 ```
 
